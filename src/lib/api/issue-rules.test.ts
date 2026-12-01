@@ -71,6 +71,9 @@ describe("announcedPatch", () => {
       announcedPatch({ status: "done", quiet: true, actorEmail: "a@x.io", cycle: "current", labels: ["x"], assigneeEmails: [], assigneeEmail: "b@x.io" }),
     ).toEqual({ status: "done" });
   });
+  it("never repeats what only we may say: which task, and what it holds", () => {
+    expect(announcedPatch({ title: "T", id: "another-task", issue: { id: "another-task", title: "forged" } })).toEqual({ title: "T" });
+  });
 });
 
 describe("snapshotDto", () => {

@@ -71,8 +71,13 @@ export function activityFor(
   return out;
 }
 
-/** Control inputs, which are never part of the change a webhook announces. */
-const CONTROL_KEYS = ["quiet", "actorEmail", "assigneeEmail", "assigneeEmails", "cycle", "labels"] as const;
+/**
+ * What a webhook must never repeat from a request body: the inputs that only
+ * steer it, and the keys WE fill in (`id`, `issue`). Receivers trust a signed
+ * delivery to say which task it is about and what that task now holds, so a
+ * caller who could send those would be writing our signature under their words.
+ */
+const CONTROL_KEYS = ["id", "issue", "quiet", "actorEmail", "assigneeEmail", "assigneeEmails", "cycle", "labels"] as const;
 
 /** The patch as webhooks and Slack hear it: the change itself, control inputs left out. */
 export function announcedPatch(patch: Record<string, unknown>): Record<string, unknown> {

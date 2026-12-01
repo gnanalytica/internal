@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull, ne } from "drizzle-orm";
 
 import { db } from "@/db";
 import { cycles, issueAssignees, issues, projects, users } from "@/db/schema";
@@ -8,7 +8,11 @@ import { snapshotDto, type IssueSnapshot } from "./issue-rules";
 
 /**
  * The current value of a task an integration filed, or null for any other
- * task. Only tasks with an `externalSource` get one: a webhook subscriber that
+ * task. Null too for one captured from Slack (a conversation, not a system that
+ * syncs back) and for one moved into a confidential project: what was renamed
+ * and handed around in there is for the people who may open it, and the system
+ * it came from shows its tasks to everyone. Its status still crosses.
+ * Only tasks with an `externalSource` get one: a webhook subscriber that
  * merely listens must not receive the titles and people of work it has nothing
  * to do with (a confidential project's, say).
  *
@@ -30,6 +34,7 @@ export async function loadIssueSnapshot(workspaceId: string, issueId: string): P
         externalId: issues.externalId,
         projectId: issues.projectId,
         projectKey: projects.key,
+        confidential: projects.confidential,
         cycleId: issues.cycleId,
         cycleName: cycles.name,
         assigneeId: issues.assigneeId,
@@ -37,9 +42,9 @@ export async function loadIssueSnapshot(workspaceId: string, issueId: string): P
       .from(issues)
       .leftJoin(projects, eq(projects.id, issues.projectId))
       .leftJoin(cycles, eq(cycles.id, issues.cycleId))
-      .where(and(eq(issues.workspaceId, workspaceId), eq(issues.id, issueId), isNotNull(issues.externalSource)))
+      .where(and(eq(issues.workspaceId, workspaceId), eq(issues.id, issueId), isNotNull(issues.externalSource), ne(issues.externalSource, "slack")))
       .limit(1);
-    if (!row) return null;
+    if (!row || row.confidential) return null;
     const person = { id: users.id, name: users.name, email: users.email };
     const people = await db
       .select(person)

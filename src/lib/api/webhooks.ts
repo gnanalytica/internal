@@ -144,10 +144,12 @@ export async function dispatchWebhook(
 async function withSnapshot(workspaceId: string, event: WebhookEvent, data: unknown): Promise<unknown> {
   if (event !== "issue.created" && event !== "issue.updated") return data;
   if (!data || typeof data !== "object") return data;
-  const id = (data as { id?: unknown }).id;
-  if (typeof id !== "string" || !id) return data;
-  const issue = await loadIssueSnapshot(workspaceId, id);
-  return issue ? { ...data, issue } : data;
+  // `issue` is only ever ours to say, even when there is nothing to say.
+  const { issue: _theirs, ...change } = data as { id?: unknown; issue?: unknown };
+  void _theirs;
+  if (typeof change.id !== "string" || !change.id) return change;
+  const issue = await loadIssueSnapshot(workspaceId, change.id);
+  return issue ? { ...change, issue } : change;
 }
 
 /**

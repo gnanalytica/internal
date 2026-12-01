@@ -34,7 +34,7 @@ export function issueDto(i: IssueWithRelations) {
     // The full set, lead included. Empty when the loader didn't fetch it.
     assignees: (i.assignees ?? []).map((a) => ({ id: a.id, name: a.name })),
     project: i.project
-      ? { id: i.project.id, key: i.project.key, name: i.project.name }
+      ? { id: i.project.id, key: i.project.key, name: i.project.name, confidential: i.project.confidential }
       : null,
     cycleId: i.cycleId,
     // The cycle's own name, so a client needn't fetch every cycle to say it.

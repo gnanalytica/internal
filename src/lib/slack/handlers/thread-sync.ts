@@ -7,7 +7,8 @@ import { db } from "@/db";
 import { activity, issues } from "@/db/schema";
 import { apiUpdateIssue } from "@/lib/api/ops";
 import { audienceFor, notify } from "@/lib/notify";
-import { actorIn } from "../actor";
+import { canSeeProject } from "@/lib/api/scope-rules";
+import { actorIn, scopeOf } from "../actor";
 import { mentionedSlackUsers, slackToMarkdown } from "../parse";
 import { aiConversationKey, inboundVerdict, isAiParticipant, isDoneReaction } from "../sync-rules";
 import { alreadySynced, commentFromSlack, issuesForThread } from "../threads";
@@ -113,13 +114,15 @@ export function register(bot: SlackBot): void {
     const linked = await issuesForThread(channel, threadTs);
     for (const { issueId, workspaceId } of linked) {
       const [issue] = await db
-        .select({ title: issues.title, status: issues.status })
+        .select({ title: issues.title, status: issues.status, projectId: issues.projectId })
         .from(issues)
         .where(and(eq(issues.id, issueId), eq(issues.workspaceId, workspaceId)))
         .limit(1);
       if (!issue || issue.status === "done") continue;
       const me = await actorIn(bot, workspaceId, event.user.userId);
       if (!me) continue;
+      // Seeing the card in Slack isn't seeing the project it has moved to since.
+      if (!canSeeProject(await scopeOf(me), issue.projectId)) continue;
       await db.insert(activity).values({
         workspaceId,
         issueId,

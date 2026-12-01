@@ -85,6 +85,17 @@ async function assertRef(
   if (!row) throw new ApiInputError(`\`${kind}Id\`: ${kind} not found in this workspace.`);
 }
 
+async function assertLabels(workspaceId: string, labelIds: string[]): Promise<void> {
+  const ids = [...new Set(labelIds.filter(Boolean))];
+  if (ids.length === 0) return;
+  const found = await db
+    .select({ id: labels.id })
+    .from(labels)
+    .where(and(eq(labels.workspaceId, workspaceId), inArray(labels.id, ids)));
+  if (found.length !== ids.length)
+    throw new ApiInputError("`labelIds`: one or more labels are not in this workspace.");
+}
+
 /** Replace an issue's labels, rejecting ids from another workspace. */
 async function setIssueLabels(
   workspaceId: string,
@@ -92,14 +103,7 @@ async function setIssueLabels(
   labelIds: string[],
 ): Promise<void> {
   const ids = [...new Set(labelIds.filter(Boolean))];
-  if (ids.length > 0) {
-    const found = await db
-      .select({ id: labels.id })
-      .from(labels)
-      .where(and(eq(labels.workspaceId, workspaceId), inArray(labels.id, ids)));
-    if (found.length !== ids.length)
-      throw new ApiInputError("`labelIds`: one or more labels are not in this workspace.");
-  }
+  await assertLabels(workspaceId, ids);
   await db.delete(issueLabels).where(eq(issueLabels.issueId, issueId));
   if (ids.length > 0)
     await db
@@ -547,6 +551,10 @@ export async function apiUpdateIssue(
     assignees = one ? [one] : [];
   }
   if (assignees !== null) values.assigneeId = assignees[0] ?? null;
+  // Everything that can be refused is checked before anything is written: a
+  // change that lands and then answers 400 leaves no timeline entry behind it.
+  for (const a of assignees ?? []) await assertRef(workspaceId, "user", a);
+  if (Array.isArray(patch.labelIds)) await assertLabels(workspaceId, patch.labelIds as string[]);
   // A project change goes through the shared move (renumbers into the new
   // project, clears the old one's cycle/milestone/feature, logs the move) —
   // before this update, so a cycle or milestone sent alongside still lands.
@@ -619,7 +627,7 @@ export async function apiUpdateIssue(
   await dispatchWebhook(
     workspaceId,
     "issue.updated",
-    { id, ...announcedPatch(patch), ...(assignees !== null ? { assigneeIds: assignees } : {}) },
+    { ...announcedPatch(patch), ...(assignees !== null ? { assigneeIds: assignees } : {}), id },
     { slack: !quiet },
   );
   return true;
