@@ -48,9 +48,31 @@ export function cleanKeyName(name: unknown): string {
   return (typeof name === "string" ? name.trim().slice(0, 60) : "") || "API key";
 }
 
-export function parseActive(body: { active?: unknown }): boolean {
-  if (typeof body.active !== "boolean") throw new ApiInputError("`active` must be true or false.");
-  return body.active;
+/**
+ * A change to a webhook: pause or resume it (`active`), or what it hears
+ * (`events`) — at least one. The secret is never part of it, so an integration
+ * that learns to handle a new event can subscribe without rotating the key its
+ * deliveries are checked with. Events we don't send are refused by name: a
+ * silently dropped one reads as "subscribed" and never arrives.
+ */
+export function parseWebhookChange(
+  body: { active?: unknown; events?: unknown },
+  known: readonly string[],
+): { active?: boolean; events?: string[] } {
+  const out: { active?: boolean; events?: string[] } = {};
+  if (body.active !== undefined || body.events === undefined) {
+    if (typeof body.active !== "boolean") throw new ApiInputError("`active` must be true or false.");
+    out.active = body.active;
+  }
+  if (body.events !== undefined) {
+    if (!Array.isArray(body.events) || body.events.length === 0)
+      throw new ApiInputError(`\`events\` must contain at least one of: ${known.join(", ")}.`);
+    const events = [...new Set(body.events.map((e) => (typeof e === "string" ? e.trim() : "")))];
+    const unknown = events.filter((e) => !known.includes(e));
+    if (unknown.length) throw new ApiInputError(`\`events\` must be among: ${known.join(", ")}.`);
+    out.events = events;
+  }
+  return out;
 }
 
 export const SIGN_IN_PROVIDERS = [

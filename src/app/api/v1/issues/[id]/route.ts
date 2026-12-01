@@ -42,6 +42,13 @@ export const PATCH = withApiAuth<Params>(async (req, auth, { id }) => {
   await assertIssueVisible(auth, id);
   const body = await readJson(req);
   assertProjectVisible(auth, (body as { projectId?: string | null }).projectId, "Project");
+  // An integration acts for many people through one key, so it may say who
+  // made a change and make one quietly. A signed-in phone is one person: it
+  // can't write someone else's name on the timeline, nor skip telling people.
+  if (auth.kind === "app") {
+    delete body.actorEmail;
+    delete body.quiet;
+  }
   const updated = await apiUpdateIssue(auth.workspaceId, id, body, auth.userId);
   if (!updated) return notFound("Issue");
   const issue = await getIssue(auth.workspaceId, id);

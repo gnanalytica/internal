@@ -70,7 +70,7 @@ export function register(bot: SlackBot): void {
       type: "assignee",
       data: { from: issue.assigneeId, to: me.id },
     });
-    await apiUpdateIssue(issue.workspaceId, issue.id, { assigneeId: me.id });
+    await apiUpdateIssue(issue.workspaceId, issue.id, { assigneeId: me.id }, me.id, { callerRecords: true });
     await subscribe(issue.workspaceId, me.id, "issue", issue.id);
   });
 
@@ -88,7 +88,7 @@ export function register(bot: SlackBot): void {
       type: "status",
       data: { from: issue.status, to: want.status },
     });
-    await apiUpdateIssue(issue.workspaceId, issue.id, { status: want.status });
+    await apiUpdateIssue(issue.workspaceId, issue.id, { status: want.status }, me.id, { callerRecords: true });
     // Watchers hear about it in the app as they would from the web.
     const target = { kind: "issue" as const, id: issue.id };
     await notify({

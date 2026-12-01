@@ -31,6 +31,7 @@ export const GET = withApiAuth(async (req, auth) => {
     priority: url.searchParams.get("priority"),
     labelId,
     involvedUserId: mine ? auth.userId : null,
+    externalSource: url.searchParams.get("source"),
   });
   return ok({
     data: visibleRows(auth, items, (i) => i.projectId).map(issueDto),

@@ -16,6 +16,7 @@ import {
 import { toast } from "sonner";
 
 import { RichEditor } from "@/components/editor/rich-editor";
+import { issueSourceLink } from "@/lib/issue-source";
 import { GitHubIcon } from "@/components/auth/provider-icons";
 import { FavoriteButton } from "@/components/favorite-button";
 import { WatchButton } from "@/components/watch-button";
@@ -151,6 +152,7 @@ export function IssueDetail({
     toast.success("Link copied");
   };
 
+  const source = issueSourceLink(issue);
   const linkedIds = new Set(issue.linkedPages.map((p) => p.id));
   const linkable = allPages.filter((p) => !linkedIds.has(p.id));
 
@@ -500,6 +502,19 @@ export function IssueDetail({
               {issue.linkedPages.length === 1 ? "" : "s"}
             </div>
           </div>
+
+          {/* Where it was filed from — a meeting task back to its meeting. */}
+          {source ? (
+            <a
+              href={source.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-3 flex items-center gap-1.5 text-xs text-brand hover:underline"
+            >
+              <Link2 className="size-3.5" />
+              {source.label}
+            </a>
+          ) : null}
 
           {/* GitHub */}
           {issue.githubUrl ? (

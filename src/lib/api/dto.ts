@@ -37,6 +37,8 @@ export function issueDto(i: IssueWithRelations) {
       ? { id: i.project.id, key: i.project.key, name: i.project.name }
       : null,
     cycleId: i.cycleId,
+    // The cycle's own name, so a client needn't fetch every cycle to say it.
+    cycle: i.cycle ? { id: i.cycle.id, name: i.cycle.name } : null,
     milestoneId: i.milestoneId,
     featureId: i.featureId,
     parentId: i.parentId,

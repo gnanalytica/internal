@@ -127,7 +127,7 @@ export function register(bot: SlackBot): void {
         type: "status",
         data: { from: issue.status, to: "done" },
       });
-      await apiUpdateIssue(workspaceId, issueId, { status: "done" });
+      await apiUpdateIssue(workspaceId, issueId, { status: "done" }, me.id, { callerRecords: true });
       const target = { kind: "issue" as const, id: issueId };
       await notify({
         workspaceId,

@@ -53,10 +53,14 @@ export async function apiRevokeApiKey(workspaceId: string, id: string): Promise<
   return res.length > 0;
 }
 
-export async function apiSetWebhookActive(workspaceId: string, id: string, active: boolean): Promise<boolean> {
+export async function apiUpdateWebhook(
+  workspaceId: string,
+  id: string,
+  change: { active?: boolean; events?: string[] },
+): Promise<boolean> {
   const res = await db
     .update(webhooks)
-    .set({ active })
+    .set(change)
     .where(and(eq(webhooks.workspaceId, workspaceId), eq(webhooks.id, id)))
     .returning({ id: webhooks.id });
   if (res.length) apiInvalidate(workspaceId, "api");
