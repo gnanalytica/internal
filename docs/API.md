@@ -39,7 +39,7 @@ A `null` cursor means there are no more results. Other list endpoints
 | -------- | ----------------------------- | --------------------------------------------- |
 | `GET`    | `/me`                         | Workspace, the member this key acts as, and the key |
 | `GET`    | `/users`                      | List workspace members (`?email=` to resolve one) |
-| `GET`    | `/issues`                     | List tasks (`?status=&project=&assignee=&type=&cycle=&milestone=&updatedSince=&limit=`) |
+| `GET`    | `/issues`                     | List tasks (`?status=&project=&assignee=&type=&cycle=&milestone=&source=&updatedSince=&limit=`) |
 | `POST`   | `/issues`                     | Create a task (any department); idempotent on `externalId` |
 | `GET`    | `/issues/{id}`                | Get a task in full (assignees, sub-tasks, comments, relations, linked docs, attachments) |
 | `PATCH`  | `/issues/{id}`                | Update an issue                               |
@@ -180,9 +180,20 @@ curl -X POST https://your-app/api/v1/issues \
 `type`: see `ISSUE_TYPES` in `src/lib/constants.ts` (default `engineering`)
 
 Accepted fields: `title` (required), `description`, `projectId`, `status`,
-`priority`, `type`, `assigneeId`, `assigneeEmail`, `creatorEmail`, `labels`,
-`estimate`, `startDate`, `dueDate`, `externalSource`, `externalId`,
-`externalUrl`.
+`priority`, `type`, `assigneeId`, `assigneeIds`, `assigneeEmail`,
+`creatorEmail`, `cycleId`, `cycle`, `milestoneId`, `featureId`, `parentId`,
+`labelIds`, `labels`, `estimate`, `startDate`, `dueDate`, `externalSource`,
+`externalId`, `externalUrl`.
+
+A task with no `status` starts in `backlog`. Work someone has already agreed to
+belongs in the sprint: send `"status": "todo"` with `"cycle": "current"`, which
+puts it in the project's running cycle (or the next to start). It is never an
+error — a task with no project, or a project with no cycle open, is filed
+without one. On `PATCH`, `"cycle": "current"` with no cycle open changes
+nothing.
+
+`labels` takes names: ones the workspace has are matched whatever the case, the
+rest are created. `labelIds` still takes ids.
 
 ### Assigning by email
 
@@ -199,6 +210,9 @@ not break because our directory is missing someone. Use `GET /users` to check
 first if you need to warn them.
 
 `assigneeId` wins if both are supplied.
+
+On `PATCH`, `assigneeEmails` replaces the whole assignee set, lead first. `[]`
+unassigns everyone; a list in which nobody is known here changes nothing.
 
 ### Attributing the author
 
@@ -217,7 +231,14 @@ different people, send `creatorEmail` and we resolve it the same way:
 These are two different people and both matter: `creatorEmail` is who raised or
 approved the work, `assigneeEmail` is who has to do it. An unrecognised address
 falls back to the key's own member rather than failing — attribution is worth
-less than the issue landing.
+less than the issue landing. On `PATCH`, `actorEmail` does the same for the
+change: the timeline names the person who made it.
+
+### Tidying up quietly
+
+`PATCH /issues/{id}` with `"quiet": true` makes the change without posting it to
+Slack or notifying anyone. Webhooks are still delivered and the timeline still
+records it.
 
 ### Idempotent creates
 
@@ -250,6 +271,20 @@ GET /api/v1/issues?updatedSince=2026-08-17T09:00:00Z&limit=200
 ```
 
 Results stay ordered newest-created-first; `updatedSince` is a filter, not a sort.
+
+Add `source=<externalSource>` for only the tasks one integration filed.
+
+### Webhooks
+
+`issue.created` and `issue.updated` carry the change (`data.id` plus the fields
+that were sent). For a task an integration filed they also carry `data.issue`,
+the task as it stands: `identifier`, `title`, `status`, `priority`, `dueDate`,
+`cycle`, `assignees` (lead first, with addresses), `externalSource`,
+`externalId`, `updatedAt`. Apply that rather than the patch — deliveries retry
+and can cross. `issue.deleted` carries `externalSource` and `externalId`.
+
+`PATCH /webhooks/{id}` with `{ "events": [...] }` changes what a webhook hears
+without rotating its secret.
 
 `PATCH /issues/{id}` accepts the same fields — reassign, move between
 departments, reschedule, or attach to a cycle, milestone, feature or parent

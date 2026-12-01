@@ -585,6 +585,9 @@ export async function getIssuesPage(
     labelId?: string | null;
     // Lead assignee OR a co-assignee — what "My issues" means.
     involvedUserId?: string | null;
+    // Only the tasks one integration filed, so it can check every one of its
+    // own in a page or two instead of walking the workspace.
+    externalSource?: string | null;
   },
 ): Promise<{ items: IssueWithRelations[]; nextCursor: import("@/lib/api/pagination").Cursor | null }> {
   "use cache";
@@ -599,6 +602,7 @@ export async function getIssuesPage(
   if (opts.cycleId) conds.push(eq(issues.cycleId, opts.cycleId));
   if (opts.milestoneId) conds.push(eq(issues.milestoneId, opts.milestoneId));
   if (opts.priority) conds.push(eq(issues.priority, opts.priority));
+  if (opts.externalSource) conds.push(eq(issues.externalSource, opts.externalSource));
   if (opts.labelId)
     conds.push(
       inArray(

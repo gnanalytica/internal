@@ -99,6 +99,7 @@ import {
   wsTags,
   type CacheEntity,
 } from "@/lib/cache-tags";
+import { deletedPayload } from "@/lib/api/issue-rules";
 import {
   WEBHOOK_EVENTS,
   dispatchWebhook,
@@ -872,7 +873,16 @@ export async function bulkUpdateIssues(
   if (unique.length === 0) return { updated: 0 };
 
   if (patch.projectId !== undefined) {
-    await moveIssuesToProject(ws.id, me.id, unique, patch.projectId);
+    const moved = await moveIssuesToProject(ws.id, me.id, unique, patch.projectId);
+    // A move renumbers the task, so whoever tracks it by its identifier is told.
+    if (moved > 0)
+      for (let i = 0; i < unique.length; i += 10) {
+        await Promise.all(
+          unique
+            .slice(i, i + 10)
+            .map((id) => dispatchWebhook(ws.id, "issue.updated", { id, projectId: patch.projectId }, { slack: false })),
+        );
+      }
   }
   if (patch.dueDate !== undefined && patch.dueDate !== null && !/^\d{4}-\d{2}-\d{2}$/.test(patch.dueDate)) {
     throw new Error("Due date must be yyyy-mm-dd.");
@@ -942,16 +952,19 @@ export async function bulkDeleteIssues(ids: string[]): Promise<{ deleted: number
   const gone = await db
     .delete(issues)
     .where(and(eq(issues.workspaceId, ws.id), inArray(issues.id, unique)))
-    .returning({ id: issues.id });
-  for (const g of gone) await dispatchWebhook(ws.id, "issue.deleted", { id: g.id });
+    .returning({ id: issues.id, externalSource: issues.externalSource, externalId: issues.externalId });
+  for (const g of gone) await dispatchWebhook(ws.id, "issue.deleted", deletedPayload(g));
   invalidate(ws.id, "issues");
   return { deleted: gone.length };
 }
 
 export async function deleteIssue(id: string) {
   const ws = await getWorkspace();
-  await db.delete(issues).where(and(eq(issues.workspaceId, ws.id), eq(issues.id, id)));
-  await dispatchWebhook(ws.id, "issue.deleted", { id });
+  const [gone] = await db
+    .delete(issues)
+    .where(and(eq(issues.workspaceId, ws.id), eq(issues.id, id)))
+    .returning({ id: issues.id, externalSource: issues.externalSource, externalId: issues.externalId });
+  if (gone) await dispatchWebhook(ws.id, "issue.deleted", deletedPayload(gone));
   invalidate(ws.id, "issues");
 }
 
@@ -995,6 +1008,10 @@ export async function setIssueAssignees(issueId: string, userIds: string[]) {
       body: before?.title ?? null,
     });
   }
+  // This is the assignee control on every task surface, and it announced
+  // nothing: a hand-off made here never reached Slack or the system that
+  // filed the task.
+  await dispatchWebhook(ws.id, "issue.updated", { id: issueId, assigneeIds: ids });
   invalidate(ws.id, "issues");
 }
 

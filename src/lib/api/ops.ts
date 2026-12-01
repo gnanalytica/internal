@@ -26,7 +26,10 @@ import {
 } from "@/lib/constants";
 import { ApiInputError, isUniqueViolation } from "@/lib/api/errors";
 import { apiInvalidate } from "@/lib/api/invalidate";
+import { activityFor, announcedPatch, assigneeEmailList, deletedPayload, labelNames, wantsCurrentCycle } from "@/lib/api/issue-rules";
+import { activeCycle } from "@/lib/api/planning";
 import { moveIssuesToProject } from "@/lib/issue-move";
+import { notify, subscribeMany } from "@/lib/notify";
 import { dispatchWebhook } from "@/lib/api/webhooks";
 import { docToText, markdownToDoc } from "@/lib/markdown";
 
@@ -82,6 +85,17 @@ async function assertRef(
   if (!row) throw new ApiInputError(`\`${kind}Id\`: ${kind} not found in this workspace.`);
 }
 
+async function assertLabels(workspaceId: string, labelIds: string[]): Promise<void> {
+  const ids = [...new Set(labelIds.filter(Boolean))];
+  if (ids.length === 0) return;
+  const found = await db
+    .select({ id: labels.id })
+    .from(labels)
+    .where(and(eq(labels.workspaceId, workspaceId), inArray(labels.id, ids)));
+  if (found.length !== ids.length)
+    throw new ApiInputError("`labelIds`: one or more labels are not in this workspace.");
+}
+
 /** Replace an issue's labels, rejecting ids from another workspace. */
 async function setIssueLabels(
   workspaceId: string,
@@ -89,20 +103,107 @@ async function setIssueLabels(
   labelIds: string[],
 ): Promise<void> {
   const ids = [...new Set(labelIds.filter(Boolean))];
-  if (ids.length > 0) {
-    const found = await db
-      .select({ id: labels.id })
-      .from(labels)
-      .where(and(eq(labels.workspaceId, workspaceId), inArray(labels.id, ids)));
-    if (found.length !== ids.length)
-      throw new ApiInputError("`labelIds`: one or more labels are not in this workspace.");
-  }
+  await assertLabels(workspaceId, ids);
   await db.delete(issueLabels).where(eq(issueLabels.issueId, issueId));
   if (ids.length > 0)
     await db
       .insert(issueLabels)
       .values(ids.map((labelId) => ({ issueId, labelId })))
       .onConflictDoNothing();
+}
+
+/** Colours for labels an integration brings with it, so they don't all look alike. */
+const LABEL_COLORS = ["#6366f1", "#0ea5e9", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6"];
+
+/**
+ * Label ids for names, creating the ones the workspace doesn't have yet. An
+ * integration knows what it calls its work, not our label uuids. Matched
+ * whatever the case, so "Standup" and "standup" stay one label.
+ */
+async function ensureLabelIds(workspaceId: string, names: string[]): Promise<string[]> {
+  if (names.length === 0) return [];
+  const existing = await db
+    .select({ id: labels.id, name: labels.name })
+    .from(labels)
+    .where(eq(labels.workspaceId, workspaceId));
+  const byName = new Map(existing.map((l) => [l.name.trim().toLowerCase(), l.id]));
+  const missing = names.filter((n) => !byName.has(n.toLowerCase()));
+  if (missing.length > 0) {
+    const made = await db
+      .insert(labels)
+      .values(
+        missing.map((name, i) => ({
+          workspaceId,
+          name,
+          color: LABEL_COLORS[(existing.length + i) % LABEL_COLORS.length],
+        })),
+      )
+      .returning({ id: labels.id, name: labels.name });
+    for (const l of made) byName.set(l.name.trim().toLowerCase(), l.id);
+    apiInvalidate(workspaceId, "labels");
+  }
+  return names.flatMap((n) => byName.get(n.toLowerCase()) ?? []);
+}
+
+/**
+ * The cycle a project is in right now — the running one, else the next to
+ * start, the same answer the projects list calls "this week" — or null when it
+ * has neither (a project that doesn't use cycles, or one between cycles whose
+ * next hasn't been made yet).
+ */
+export async function currentCycleId(workspaceId: string, projectId: string | null): Promise<string | null> {
+  if (!projectId) return null;
+  const rows = await db
+    .select({ id: cycles.id, startDate: cycles.startDate, endDate: cycles.endDate })
+    .from(cycles)
+    .where(and(eq(cycles.workspaceId, workspaceId), eq(cycles.projectId, projectId)));
+  return activeCycle(rows, new Date())?.id ?? null;
+}
+
+/** Member ids for addresses, in order; an address nobody here has is left out. */
+async function memberIdsByEmail(workspaceId: string, emails: string[]): Promise<string[]> {
+  if (emails.length === 0) return [];
+  const rows = await db
+    .select({ id: users.id, email: sql<string>`lower(${users.email})` })
+    .from(workspaceMembers)
+    .innerJoin(users, eq(users.id, workspaceMembers.userId))
+    .where(and(eq(workspaceMembers.workspaceId, workspaceId), inArray(sql`lower(${users.email})`, emails)));
+  const byEmail = new Map(rows.map((r) => [r.email, r.id]));
+  return [...new Set(emails.flatMap((e) => byEmail.get(e) ?? []))];
+}
+
+/**
+ * Tell people a task is theirs: it starts following them and lands in their
+ * inbox, exactly as assigning it in the app does. Not mirrored to Slack — the
+ * task's own event already reaches the channels that asked for it.
+ */
+async function notifyAssigned(
+  workspaceId: string,
+  actorId: string | null,
+  issueId: string,
+  title: string,
+  userIds: string[],
+): Promise<void> {
+  const ids = [...new Set(userIds)].filter((id) => id && id !== actorId);
+  if (ids.length === 0) return;
+  try {
+    await subscribeMany(workspaceId, ids, "issue", issueId);
+    if (!actorId) return;
+    const [actor] = await db.select({ name: users.name }).from(users).where(eq(users.id, actorId)).limit(1);
+    await notify({
+      workspaceId,
+      actorId,
+      type: "assigned",
+      target: { kind: "issue", id: issueId },
+      userIds: ids,
+      title: `${actor?.name ?? "Someone"} assigned you an issue`,
+      body: title,
+      slack: false,
+    });
+  } catch (err) {
+    // The task is already written; a missed inbox entry must not fail it.
+    console.error("[api] assignment notification failed", err);
+  }
 }
 
 /**
@@ -210,10 +311,14 @@ export async function apiCreateIssue(
     creatorEmail?: string | null;
     assigneeIds?: string[];
     cycleId?: string | null;
+    /** `"current"`: the project's running cycle. `cycleId` wins when both are sent. */
+    cycle?: string | null;
     milestoneId?: string | null;
     featureId?: string | null;
     parentId?: string | null;
     labelIds?: string[];
+    /** Labels by name; ones the workspace doesn't have yet are created. */
+    labels?: string[];
     estimate?: number | null;
     startDate?: string | null;
     dueDate?: string | null;
@@ -239,6 +344,8 @@ export async function apiCreateIssue(
     throw new ApiInputError(
       "`type` must be one of: engineering, product, research, marketing, sales, ops, legal, finance, people, admin.",
     );
+  const useCurrentCycle = wantsCurrentCycle(input);
+  const namedLabels = labelNames(input.labels);
 
   // Resolve `assigneeEmail` -> id before ref validation, so an address and a
   // uuid take exactly the same downstream path.
@@ -271,6 +378,8 @@ export async function apiCreateIssue(
     assertRef(workspaceId, "issue", refs.parentId),
     assertRef(workspaceId, "user", refs.assigneeId),
   ]);
+  if (useCurrentCycle && !refs.cycleId)
+    refs.cycleId = await currentCycleId(workspaceId, refs.projectId);
 
   const values = {
     workspaceId,
@@ -342,16 +451,20 @@ export async function apiCreateIssue(
       : [];
   if (initialAssignees.length > 0)
     await setAssignees(workspaceId, created.id, initialAssignees);
-  if (input.labelIds?.length)
-    await setIssueLabels(workspaceId, created.id, input.labelIds);
+  const labelIds = [...(input.labelIds ?? []), ...(await ensureLabelIds(workspaceId, namedLabels))];
+  if (labelIds.length) await setIssueLabels(workspaceId, created.id, labelIds);
 
   await db.insert(activity).values({
     workspaceId,
     issueId: created.id,
-    actorId: userId,
+    // The person who raised it, so the timeline agrees with `creatorId`.
+    actorId: resolvedCreatorId,
     type: "created",
     data: null,
   });
+
+  if (resolvedCreatorId) await subscribeMany(workspaceId, [resolvedCreatorId], "issue", created.id);
+  await notifyAssigned(workspaceId, resolvedCreatorId, created.id, created.title, initialAssignees);
 
   apiInvalidate(workspaceId, "issues");
   await dispatchWebhook(workspaceId, "issue.created", {
@@ -368,8 +481,15 @@ export async function apiUpdateIssue(
   workspaceId: string,
   id: string,
   patch: Record<string, unknown>,
-  /** The API key's user, when it has one — recorded on a project move. */
+  /** The API key's user, when it has one — who the timeline says made the change. */
   actorId: string | null = null,
+  opts: {
+    /**
+     * The caller writes the timeline entry and the notifications itself (the
+     * Slack handlers log before the write), so they aren't written twice here.
+     */
+    callerRecords?: boolean;
+  } = {},
 ): Promise<boolean> {
   if (typeof patch.type === "string" && !isIssueType(patch.type))
     throw new ApiInputError(
@@ -377,6 +497,9 @@ export async function apiUpdateIssue(
     );
   if (patch.parentId && patch.parentId === id)
     throw new ApiInputError("`parentId`: an issue cannot be its own parent.");
+  const useCurrentCycle = wantsCurrentCycle(patch);
+  const emails = assigneeEmailList(patch.assigneeEmails);
+  const namedLabels = labelNames(patch.labels);
 
   await Promise.all([
     assertRef(workspaceId, "project", toRef(patch.projectId)),
@@ -387,34 +510,66 @@ export async function apiUpdateIssue(
     assertRef(workspaceId, "user", toRef(patch.assigneeId)),
   ]);
 
+  const [before] = await db
+    .select({
+      title: issues.title,
+      status: issues.status,
+      priority: issues.priority,
+      assigneeId: issues.assigneeId,
+      projectId: issues.projectId,
+    })
+    .from(issues)
+    .where(and(eq(issues.workspaceId, workspaceId), eq(issues.id, id)))
+    .limit(1);
+  if (!before) return false;
+  // Who made the change, when an integration says: its one key acts for many
+  // people, as `creatorEmail` does on create.
+  const actor = (await resolveMemberIdByEmail(workspaceId, patch.actorEmail as string | null)) ?? actorId;
+
   const values: Record<string, unknown> = { updatedAt: new Date() };
   if (typeof patch.title === "string") values.title = patch.title.trim() || "Untitled";
   if (typeof patch.type === "string") values.type = patch.type;
   if (typeof patch.status === "string" && isStatus(patch.status)) values.status = patch.status;
   if (typeof patch.priority === "string" && isPriority(patch.priority))
     values.priority = patch.priority;
-  if ("assigneeId" in patch) values.assigneeId = toRef(patch.assigneeId);
+  // The whole assignee set this change asks for, lead first; null leaves it alone.
+  let assignees: string[] | null = null;
+  if (Array.isArray(patch.assigneeIds)) assignees = (patch.assigneeIds as string[]).filter(Boolean);
+  else if ("assigneeId" in patch) assignees = patch.assigneeId ? [String(patch.assigneeId)] : [];
   // Same reasoning as create: integrations reassign by address, not by uuid.
-  // Only consulted when `assigneeId` was not sent, so an explicit id still wins
-  // and an explicit `assigneeId: null` still unassigns.
-  else if ("assigneeEmail" in patch)
-    values.assigneeId = await resolveAssigneeId(workspaceId, {
+  // Only consulted when no id was sent, so an explicit id still wins and an
+  // explicit `assigneeId: null` still unassigns.
+  else if (emails !== null) {
+    const ids = await memberIdsByEmail(workspaceId, emails);
+    // People we don't know must not clear the people we do: an empty list
+    // unassigns, a list nobody here matches changes nothing.
+    if (emails.length === 0 || ids.length > 0) assignees = ids;
+  } else if ("assigneeEmail" in patch) {
+    const one = await resolveAssigneeId(workspaceId, {
       assigneeEmail: patch.assigneeEmail as string | null,
     });
+    assignees = one ? [one] : [];
+  }
+  if (assignees !== null) values.assigneeId = assignees[0] ?? null;
+  // Everything that can be refused is checked before anything is written: a
+  // change that lands and then answers 400 leaves no timeline entry behind it.
+  for (const a of assignees ?? []) await assertRef(workspaceId, "user", a);
+  if (Array.isArray(patch.labelIds)) await assertLabels(workspaceId, patch.labelIds as string[]);
   // A project change goes through the shared move (renumbers into the new
   // project, clears the old one's cycle/milestone/feature, logs the move) —
   // before this update, so a cycle or milestone sent alongside still lands.
+  let projectId = before.projectId;
   if ("projectId" in patch) {
-    const [cur] = await db
-      .select({ projectId: issues.projectId })
-      .from(issues)
-      .where(and(eq(issues.workspaceId, workspaceId), eq(issues.id, id)))
-      .limit(1);
-    if (!cur) return false;
     const to = toRef(patch.projectId);
-    if (cur.projectId !== to) await moveIssuesToProject(workspaceId, actorId, [id], to);
+    if (projectId !== to) await moveIssuesToProject(workspaceId, actor, [id], to);
+    projectId = to;
   }
   if ("cycleId" in patch) values.cycleId = toRef(patch.cycleId);
+  else if (useCurrentCycle) {
+    // No cycle to be in right now leaves the task where it is.
+    const current = await currentCycleId(workspaceId, projectId);
+    if (current) values.cycleId = current;
+  }
   if ("milestoneId" in patch) values.milestoneId = toRef(patch.milestoneId);
   if ("featureId" in patch) values.featureId = toRef(patch.featureId);
   if ("parentId" in patch) values.parentId = toRef(patch.parentId);
@@ -437,17 +592,44 @@ export async function apiUpdateIssue(
     .returning({ id: issues.id });
   if (res.length === 0) return false;
 
-  if (Array.isArray(patch.assigneeIds))
-    await setAssignees(workspaceId, id, patch.assigneeIds as string[]);
-  else if ("assigneeId" in patch) {
-    const primary = toRef(patch.assigneeId);
-    await setAssignees(workspaceId, id, primary ? [primary] : []);
+  // The detail page reads assignees from the join table, so however the people
+  // were named — ids or addresses — the set moves with the lead.
+  let added: string[] = [];
+  if (assignees !== null) {
+    const had = await db
+      .select({ userId: issueAssignees.userId })
+      .from(issueAssignees)
+      .where(eq(issueAssignees.issueId, id));
+    const already = new Set(had.map((r) => r.userId));
+    added = assignees.filter((a) => !already.has(a));
+    await setAssignees(workspaceId, id, assignees);
   }
-  if (Array.isArray(patch.labelIds))
-    await setIssueLabels(workspaceId, id, patch.labelIds as string[]);
+  if (Array.isArray(patch.labelIds) || namedLabels.length)
+    await setIssueLabels(workspaceId, id, [
+      ...(Array.isArray(patch.labelIds) ? (patch.labelIds as string[]) : []),
+      ...(await ensureLabelIds(workspaceId, namedLabels)),
+    ]);
+
+  const acts = activityFor(before, {
+    ...(typeof values.status === "string" ? { status: values.status } : {}),
+    ...(typeof values.priority === "string" ? { priority: values.priority } : {}),
+    ...(assignees !== null ? { assigneeId: assignees[0] ?? null } : {}),
+  });
+  if (acts.length && !opts.callerRecords)
+    await db.insert(activity).values(
+      acts.map((a) => ({ workspaceId, issueId: id, actorId: actor, type: a.type, data: a.data })),
+    );
+  const quiet = patch.quiet === true;
+  if (!quiet && !opts.callerRecords)
+    await notifyAssigned(workspaceId, actor, id, (values.title as string | undefined) ?? before.title, added);
 
   apiInvalidate(workspaceId, "issues");
-  await dispatchWebhook(workspaceId, "issue.updated", { id, ...patch });
+  await dispatchWebhook(
+    workspaceId,
+    "issue.updated",
+    { ...announcedPatch(patch), ...(assignees !== null ? { assigneeIds: assignees } : {}), id },
+    { slack: !quiet },
+  );
   return true;
 }
 
@@ -455,10 +637,10 @@ export async function apiDeleteIssue(workspaceId: string, id: string): Promise<b
   const res = await db
     .delete(issues)
     .where(and(eq(issues.workspaceId, workspaceId), eq(issues.id, id)))
-    .returning({ id: issues.id });
+    .returning({ id: issues.id, externalSource: issues.externalSource, externalId: issues.externalId });
   if (res.length > 0) {
     apiInvalidate(workspaceId, "issues");
-    await dispatchWebhook(workspaceId, "issue.deleted", { id });
+    await dispatchWebhook(workspaceId, "issue.deleted", deletedPayload(res[0]));
   }
   return res.length > 0;
 }

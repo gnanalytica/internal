@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import { comments, issues, slackChannelRules, slackComments, slackThreads } from "@/db/schema";
@@ -45,7 +45,9 @@ export async function issuesForThread(channel: string, threadTs: string): Promis
   return db
     .select({ issueId: issues.id, workspaceId: issues.workspaceId })
     .from(slackThreads)
-    .innerJoin(issues, eq(issues.id, slackThreads.recordId))
+    // recordId is text (a prospect's isn't a uuid) and issues.id is a uuid;
+    // Postgres has no uuid = text, so every thread reply failed here.
+    .innerJoin(issues, sql`${issues.id}::text = ${slackThreads.recordId}`)
     .where(
       and(
         eq(slackThreads.slackChannelId, channel),

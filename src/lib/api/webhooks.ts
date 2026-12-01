@@ -7,6 +7,7 @@ import { after } from "next/server";
 import { db } from "@/db";
 import { webhooks } from "@/db/schema";
 import { emitSlackForWebhook } from "@/lib/slack/notify";
+import { loadIssueSnapshot } from "./issue-snapshot";
 import { MAX_ATTEMPTS, backoffMs, shouldRetry } from "./webhook-retry";
 
 export const WEBHOOK_EVENTS = [
@@ -52,14 +53,20 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  *
  * Every task event passes through here from the web app and the API alike, so
  * this is also where Slack hears about them (src/lib/slack/notify.ts) — queued
- * for after the response, whether or not any webhook is registered.
+ * for after the response, whether or not any webhook is registered. A caller
+ * tidying up in bulk (`quiet` on PATCH /issues/{id}) turns that off with
+ * `slack: false`; webhooks are still delivered.
+ *
+ * `issue.created` / `issue.updated` for a task an integration filed also carry
+ * `issue`, the task as it stands (issue-snapshot.ts).
  */
 export async function dispatchWebhook(
   workspaceId: string,
   event: WebhookEvent,
   data: unknown,
+  opts: { slack?: boolean } = {},
 ): Promise<void> {
-  emitSlackForWebhook(workspaceId, event, data);
+  if (opts.slack !== false) emitSlackForWebhook(workspaceId, event, data);
   let hooks;
   try {
     hooks = await db
@@ -78,7 +85,7 @@ export async function dispatchWebhook(
   const body = JSON.stringify({
     event,
     workspaceId,
-    data,
+    data: await withSnapshot(workspaceId, event, data),
     timestamp: new Date().toISOString(),
   });
 
@@ -131,6 +138,18 @@ export async function dispatchWebhook(
       deferRetry(retry);
     }),
   );
+}
+
+/** Attach the task's current value to its created / updated events (see issue-snapshot.ts). */
+async function withSnapshot(workspaceId: string, event: WebhookEvent, data: unknown): Promise<unknown> {
+  if (event !== "issue.created" && event !== "issue.updated") return data;
+  if (!data || typeof data !== "object") return data;
+  // `issue` is only ever ours to say, even when there is nothing to say.
+  const { issue: _theirs, ...change } = data as { id?: unknown; issue?: unknown };
+  void _theirs;
+  if (typeof change.id !== "string" || !change.id) return change;
+  const issue = await loadIssueSnapshot(workspaceId, change.id);
+  return issue ? { ...change, issue } : change;
 }
 
 /**

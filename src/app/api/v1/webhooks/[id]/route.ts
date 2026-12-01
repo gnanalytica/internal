@@ -4,18 +4,21 @@ import { db } from "@/db";
 import { webhooks } from "@/db/schema";
 import { notFound, ok, readJson, withAdminApiAuth } from "@/lib/api/http";
 import { apiInvalidate } from "@/lib/api/invalidate";
-import { apiSetWebhookActive } from "@/lib/api/settings-ops";
-import { parseActive } from "@/lib/api/settings-rules";
+import { apiUpdateWebhook } from "@/lib/api/settings-ops";
+import { parseWebhookChange } from "@/lib/api/settings-rules";
+import { WEBHOOK_EVENTS } from "@/lib/api/webhooks";
 
 /**
- * Pause or resume a webhook: `{ active: boolean }`. A paused webhook keeps its
- * URL and secret and receives nothing until it is resumed. Admins only.
+ * Pause or resume a webhook (`{ active: boolean }`) or change what it hears
+ * (`{ events: [...] }`). Its URL and secret stay as they are: a paused webhook
+ * receives nothing until it is resumed, and new events arrive signed with the
+ * secret the receiver already has. Admins only.
  */
 export const PATCH = withAdminApiAuth(async (req, auth, params: { id: string }) => {
-  const active = parseActive(await readJson<{ active?: unknown }>(req));
-  const updated = await apiSetWebhookActive(auth.workspaceId, params.id, active);
+  const change = parseWebhookChange(await readJson<{ active?: unknown; events?: unknown }>(req), WEBHOOK_EVENTS);
+  const updated = await apiUpdateWebhook(auth.workspaceId, params.id, change);
   if (!updated) return notFound("Webhook");
-  return ok({ data: { id: params.id, active } });
+  return ok({ data: { id: params.id, ...change } });
 });
 
 /**

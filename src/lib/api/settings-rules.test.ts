@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiInputError } from "./errors";
-import { apiKeyDto, cleanKeyName, integrationsDto, parseActive, signInMethods } from "./settings-rules";
+import { apiKeyDto, cleanKeyName, integrationsDto, parseWebhookChange, signInMethods } from "./settings-rules";
 
 describe("API key list shape", () => {
   const row = {
@@ -45,9 +45,20 @@ describe("API key list shape", () => {
 
 describe("webhook toggle", () => {
   it("needs a real boolean", () => {
-    expect(parseActive({ active: false })).toBe(false);
-    expect(() => parseActive({ active: "false" })).toThrow(ApiInputError);
-    expect(() => parseActive({})).toThrow(ApiInputError);
+    const known = ["issue.updated", "issue.deleted"];
+    expect(parseWebhookChange({ active: false }, known)).toEqual({ active: false });
+    expect(() => parseWebhookChange({ active: "false" }, known)).toThrow(ApiInputError);
+    expect(() => parseWebhookChange({}, known)).toThrow(ApiInputError);
+  });
+
+  it("changes what a webhook hears, and refuses an event we don't send", () => {
+    const known = ["issue.updated", "issue.deleted"];
+    expect(parseWebhookChange({ events: ["issue.updated", "issue.deleted", "issue.updated"] }, known)).toEqual({
+      events: ["issue.updated", "issue.deleted"],
+    });
+    expect(() => parseWebhookChange({ events: [] }, known)).toThrow(ApiInputError);
+    expect(() => parseWebhookChange({ events: ["issue.updated", "issue.renamed"] }, known)).toThrow(/must be among/);
+    expect(() => parseWebhookChange({ events: "issue.updated" }, known)).toThrow(ApiInputError);
   });
 });
 
