@@ -27,6 +27,8 @@ import { StatusIcon } from "@/components/glyphs";
 import { IssueBoard } from "@/components/issue-board";
 import { IssueCalendar } from "@/components/issue-calendar";
 import { IssuePeek } from "@/components/issue-peek";
+import { prefetchPeek } from "@/lib/peek-cache";
+import { assigneePatch, runLastUndo, trackSave } from "@/lib/use-issue-save";
 import { IssueRow } from "@/components/issue-row";
 import { IssueTimelineView } from "@/components/issue-timeline-view";
 import { NewIssueDialog } from "@/components/new-issue-dialog";
@@ -124,6 +126,24 @@ type FilterCategory = {
 // client-side render), without a mount effect.
 const subscribeNothing = () => () => {};
 const useIsLive = () => useSyncExternalStore(subscribeNothing, () => true, () => false);
+
+/**
+ * Ref for the "Show more" button: it presses itself as it nears the viewport,
+ * so a long group scrolls on without a click. The button stays as the fallback.
+ */
+function revealWhenVisible(el: HTMLButtonElement | null) {
+  if (!el || typeof IntersectionObserver === "undefined") return;
+  const io = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        io.disconnect();
+        el.click();
+      }
+    },
+    { rootMargin: "400px 0px" },
+  );
+  io.observe(el);
+}
 
 /** Distinct non-null refs in first-seen order, for menus built from the tasks. */
 function dedupeBy(refs: ({ id: string; name: string } | null)[]) {
@@ -415,13 +435,23 @@ export function IssuesView({
     cycleScope,
   ]);
 
+  // An edit from a row or its menu: shown at once in the list (it regroups too),
+  // saved behind it by useIssueSave.
+  function patchIssue(id: string, patch: Partial<IssueListItem>) {
+    setIssues((prev) => prev.map((i) => (i.id === id ? { ...i, ...patch } : i)));
+  }
+
   function persist(changed: { id: string; status: StatusId; sortKey: string }[]) {
-    startTransition(async () => {
-      await Promise.all(
-        changed.map((c) => updateIssue(c.id, { status: c.status, sortKey: c.sortKey })),
-      );
-      router.refresh();
-    });
+    // The board already shows the drop; keep what each card was to put it back.
+    const before = new Map(issues.map((i) => [i.id, { status: i.status, sortKey: i.sortKey }]));
+    void trackSave(
+      router,
+      () => Promise.all(changed.map((c) => updateIssue(c.id, { status: c.status, sortKey: c.sortKey }))),
+      () =>
+        setIssues((prev) =>
+          prev.map((i) => (before.has(i.id) && changed.some((c) => c.id === i.id) ? { ...i, ...before.get(i.id)! } : i)),
+        ),
+    );
   }
 
   // A calendar drag: show the new day at once, then save it.
@@ -741,12 +771,23 @@ export function IssuesView({
         const i = focus ? rowOrder.indexOf(focus) : -1;
         const next = rowOrder[i < 0 ? (step > 0 ? 0 : rowOrder.length - 1) : Math.min(rowOrder.length - 1, Math.max(0, i + step))];
         setFocusId(next);
+        // Warm this task and the next one in the direction of travel, so the peek
+        // and the full page are already here when asked for.
+        prefetchPeek(next);
+        const ahead = rowOrder[rowOrder.indexOf(next) + step];
+        if (ahead) prefetchPeek(ahead);
+        router.prefetch(`/issues/${next}`);
         // An open peek follows the focus, as in Linear.
         if (peekId) setPeekId(next);
         document.querySelector(`[data-select-id="${CSS.escape(next)}"]`)?.scrollIntoView({ block: "nearest" });
       };
       if (key === "j" || key === "ArrowDown") return move(1);
       if (key === "k" || key === "ArrowUp") return move(-1);
+      if (key === "z") {
+        e.preventDefault();
+        runLastUndo();
+        return;
+      }
       if (key === "x" && focus) {
         e.preventDefault();
         toggleSelect(focus);
@@ -791,16 +832,30 @@ export function IssuesView({
 
   function applyBulk(patch: BulkPatch, done: string) {
     const ids = [...selected];
+    // Plain fields show at once; project, cycle and labels depend on rules the
+    // server applies (renumbering, skipped rows), so those wait for the refresh.
+    const local: Partial<IssueListItem> = {};
+    if (patch.status !== undefined) local.status = patch.status;
+    if (patch.priority !== undefined) local.priority = patch.priority;
+    if (patch.estimate !== undefined) local.estimate = patch.estimate;
+    if (patch.dueDate !== undefined) local.dueDate = patch.dueDate ? new Date(`${patch.dueDate}T00:00:00Z`) : null;
+    if (patch.assigneeIds !== undefined) Object.assign(local, assigneePatch(members, patch.assigneeIds));
+    const keys = Object.keys(local) as (keyof IssueListItem)[];
+    const before = new Map(
+      issues.filter((i) => ids.includes(i.id)).map((i) => [i.id, Object.fromEntries(keys.map((k) => [k, i[k]]))]),
+    );
+    if (keys.length) setIssues((prev) => prev.map((i) => (before.has(i.id) ? { ...i, ...local } : i)));
+    clearSelection();
     startBulk(async () => {
-      try {
-        const res = await bulkUpdateIssues(ids, patch);
-        if (res.skipped) toast.warning(`${done.replace(/\d+ tasks?/, `${res.updated} of ${ids.length}`)} — ${res.skipped} from other projects were left as they were`);
-        else toast.success(done);
-        clearSelection();
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Couldn't update the tasks");
-      }
-      router.refresh();
+      await trackSave(
+        router,
+        async () => {
+          const res = await bulkUpdateIssues(ids, patch);
+          if (res.skipped) toast.warning(`${done.replace(/\d+ tasks?/, `${res.updated} of ${ids.length}`)} — ${res.skipped} from other projects were left as they were`);
+          else toast.success(done);
+        },
+        () => setIssues((prev) => prev.map((i) => (before.has(i.id) ? { ...i, ...before.get(i.id)! } : i))),
+      );
     });
   }
 
@@ -1127,13 +1182,15 @@ export function IssuesView({
               {!foldedGroups.has(g.key) && g.rows.slice(0, pages[gi]).map(({ issue, children }) => {
                 const isCollapsed = collapsed.has(issue.id);
                 return (
-                  <div key={issue.id}>
+                  <div key={issue.id} className="animate-row">
                     <IssueRow
                       issue={issue}
                       members={members}
                       selected={selected.has(issue.id)}
                       focused={focus === issue.id}
                       hidden={hidden}
+                      onPatch={patchIssue}
+                      onOpen={() => setPeekId(issue.id)}
                       onToggleSelect={() => toggleSelect(issue.id)}
                       onSelectPointerDown={(e) => selectPointerDown(issue.id, e)}
                       selecting={selected.size > 0}
@@ -1166,6 +1223,8 @@ export function IssuesView({
                           selected={selected.has(child.id)}
                           focused={focus === child.id}
                           hidden={hidden}
+                          onPatch={patchIssue}
+                          onOpen={() => setPeekId(child.id)}
                           onToggleSelect={() => toggleSelect(child.id)}
                           onSelectPointerDown={(e) => selectPointerDown(child.id, e)}
                           selecting={selected.size > 0}
@@ -1181,6 +1240,7 @@ export function IssuesView({
               })}
               {live && !foldedGroups.has(g.key) && g.rows.length > pages[gi] && (
                 <button
+                  ref={revealWhenVisible}
                   onClick={() => showMore(g.key)}
                   className="h-8 w-full border-b border-border-subtle px-4 text-left text-xs text-muted-foreground hover:bg-muted/60 hover:text-foreground sm:pl-12"
                 >

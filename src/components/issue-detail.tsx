@@ -3,7 +3,7 @@
 import type { JSONContent } from "@tiptap/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useOptimistic, useState, useTransition } from "react";
 import {
   CornerLeftUp,
   FileText,
@@ -91,7 +91,7 @@ import type { IssueTypeId, PriorityId, StatusId } from "@/lib/constants";
 type FlatPage = Pick<Page, "id" | "title" | "icon">;
 
 export function IssueDetail({
-  issue,
+  issue: serverIssue,
   projects,
   members,
   labels,
@@ -126,12 +126,23 @@ export function IssueDetail({
 }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
-  const [title, setTitle] = useState(issue.title);
+  const [title, setTitle] = useState(serverIssue.title);
   const [linkOpen, setLinkOpen] = useState(false);
 
-  const persist = (fn: () => Promise<unknown>) =>
+  // Property edits show at once; the optimistic value holds until the refresh
+  // inside the transition lands, and drops back if the save fails.
+  const [issue, applyOptimistic] = useOptimistic(
+    serverIssue,
+    (cur, patch: Partial<IssueDetailData>) => ({ ...cur, ...patch }),
+  );
+  const persist = (fn: () => Promise<unknown>, optimistic?: Partial<IssueDetailData>) =>
     startTransition(async () => {
-      await fn();
+      if (optimistic) applyOptimistic(optimistic);
+      try {
+        await fn();
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Couldn't save that change");
+      }
       router.refresh();
     });
 
@@ -339,26 +350,29 @@ export function IssueDetail({
             <PropRow label="Status">
               <StatusPicker
                 value={issue.status as StatusId}
-                onChange={(v) => persist(() => updateIssue(issue.id, { status: v }))}
+                onChange={(v) => persist(() => updateIssue(issue.id, { status: v }), { status: v })}
               />
             </PropRow>
             <PropRow label="Priority">
               <PriorityPicker
                 value={issue.priority as PriorityId}
-                onChange={(v) => persist(() => updateIssue(issue.id, { priority: v }))}
+                onChange={(v) => persist(() => updateIssue(issue.id, { priority: v }), { priority: v })}
               />
             </PropRow>
             <PropRow label="Type">
               <TypePicker
                 value={issue.type as IssueTypeId}
-                onChange={(v) => persist(() => updateIssue(issue.id, { type: v }))}
+                onChange={(v) => persist(() => updateIssue(issue.id, { type: v }), { type: v })}
               />
             </PropRow>
             <PropRow label="Assignees">
               <MultiAssigneePicker
                 members={members}
                 value={assigneeIds}
-                onChange={(ids) => persist(() => setIssueAssignees(issue.id, ids))}
+                onChange={(ids) => persist(() => setIssueAssignees(issue.id, ids), {
+                    assignees: ids.flatMap((id) => members.filter((m) => m.id === id)),
+                    assigneeId: ids[0] ?? null,
+                  })}
               />
             </PropRow>
             <PropRow label="Labels">
@@ -367,7 +381,11 @@ export function IssueDetail({
                 <LabelPicker
                   labels={labels}
                   value={issue.labels.map((l) => l.id)}
-                  onChange={(ids) => persist(() => setIssueLabels(issue.id, ids))}
+                  onChange={(ids) =>
+                    persist(() => setIssueLabels(issue.id, ids), {
+                      labels: ids.flatMap((id) => labels.filter((l) => l.id === id)),
+                    })
+                  }
                   onCreate={createLabel}
                 />
               </div>
@@ -376,14 +394,14 @@ export function IssueDetail({
               <ProjectPicker
                 projects={projects}
                 value={issue.projectId}
-                onChange={(v) => persist(() => updateIssue(issue.id, { projectId: v }))}
+                onChange={(v) => persist(() => updateIssue(issue.id, { projectId: v }), { projectId: v })}
               />
             </PropRow>
             <PropRow label="Cycle">
               <CyclePicker
                 cycles={cycles}
                 value={issue.cycleId}
-                onChange={(v) => persist(() => updateIssue(issue.id, { cycleId: v }))}
+                onChange={(v) => persist(() => updateIssue(issue.id, { cycleId: v }), { cycleId: v })}
               />
             </PropRow>
             {/* Tasks attach straight to a milestone — the feature layer was
@@ -392,7 +410,7 @@ export function IssueDetail({
               <MilestonePicker
                 milestones={milestones}
                 value={issue.milestoneId}
-                onChange={(v) => persist(() => updateIssue(issue.id, { milestoneId: v }))}
+                onChange={(v) => persist(() => updateIssue(issue.id, { milestoneId: v }), { milestoneId: v })}
               />
             </PropRow>
             <PropRow label="Start">
@@ -409,9 +427,9 @@ export function IssueDetail({
                     : undefined
                 }
                 onChange={(e) =>
-                  persist(() =>
-                    updateIssue(issue.id, { startDate: e.target.value || null }),
-                  )
+                  persist(() => updateIssue(issue.id, { startDate: e.target.value || null }), {
+                    startDate: e.target.value ? new Date(`${e.target.value}T00:00:00Z`) : null,
+                  })
                 }
                 className="w-full rounded-md border bg-transparent px-2 py-1 text-xs outline-none focus:border-brand"
               />
@@ -430,9 +448,9 @@ export function IssueDetail({
                     : undefined
                 }
                 onChange={(e) =>
-                  persist(() =>
-                    updateIssue(issue.id, { dueDate: e.target.value || null }),
-                  )
+                  persist(() => updateIssue(issue.id, { dueDate: e.target.value || null }), {
+                    dueDate: e.target.value ? new Date(`${e.target.value}T00:00:00Z`) : null,
+                  })
                 }
                 className={cn(
                   "w-full rounded-md border bg-transparent px-2 py-1 text-xs outline-none focus:border-brand",
@@ -444,10 +462,12 @@ export function IssueDetail({
               <select
                 value={issue.estimate ?? ""}
                 onChange={(e) =>
-                  persist(() =>
-                    updateIssue(issue.id, {
-                      estimate: e.target.value === "" ? null : Number(e.target.value),
-                    }),
+                  persist(
+                    () =>
+                      updateIssue(issue.id, {
+                        estimate: e.target.value === "" ? null : Number(e.target.value),
+                      }),
+                    { estimate: e.target.value === "" ? null : Number(e.target.value) },
                   )
                 }
                 className="w-full rounded-md border bg-transparent px-2 py-1 text-xs outline-none focus:border-brand"
@@ -469,7 +489,9 @@ export function IssueDetail({
                   aria-label="Points done"
                   value={issue.pointsDone ?? 0}
                   onChange={(e) =>
-                    persist(() => updateIssue(issue.id, { pointsDone: Number(e.target.value) || null }))
+                    persist(() => updateIssue(issue.id, { pointsDone: Number(e.target.value) || null }), {
+                      pointsDone: Number(e.target.value) || null,
+                    })
                   }
                   className="w-full rounded-md border bg-transparent px-2 py-1 text-xs outline-none focus:border-brand"
                 >

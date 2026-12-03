@@ -8,10 +8,9 @@ import { PriorityIcon, StatusIcon, UserAvatar } from "@/components/glyphs";
 import { RelativeTime } from "@/components/relative-time";
 import { Button } from "@/components/ui/button";
 import { PRIORITY_MAP, STATUS_MAP, type PriorityId, type StatusId } from "@/lib/constants";
+import { loadPeek, type PeekData } from "@/lib/peek-cache";
 import { dueLabel } from "@/lib/my-work";
 import { issueIdentifier, type IssueListItem } from "@/lib/types";
-
-type PeekData = { description: string; comments: { id: string; body: string; author: string; createdAt: string }[]; subTasks: number };
 
 /**
  * Linear-style peek: the task opens in a side panel over the list, so you can
@@ -23,16 +22,15 @@ export function IssuePeek({ issue, now, onClose }: { issue: IssueListItem; now: 
   const [state, setState] = useState<{ id: string; data?: PeekData; error?: string } | null>(null);
 
   useEffect(() => {
-    const ctrl = new AbortController();
-    fetch(`/api/issues/${issue.id}/peek`, { signal: ctrl.signal })
-      .then(async (res) => {
-        const body = (await res.json()) as { data?: PeekData; error?: string };
-        setState({ id: issue.id, data: body.data, error: res.ok ? undefined : (body.error ?? "Couldn't load this task.") });
-      })
-      .catch(() => {
-        if (!ctrl.signal.aborted) setState({ id: issue.id, error: "Couldn't load this task." });
-      });
-    return () => ctrl.abort();
+    let live = true;
+    loadPeek(issue.id)
+      .then((data) => live && setState({ id: issue.id, data }))
+      .catch((e: unknown) =>
+        live && setState({ id: issue.id, error: e instanceof Error ? e.message : "Couldn't load this task." }),
+      );
+    return () => {
+      live = false;
+    };
   }, [issue.id]);
 
   const loaded = state?.id === issue.id ? state : null;
