@@ -143,7 +143,7 @@ export function IssueRow({
       <div
         data-select-id={onToggleSelect ? issue.id : undefined}
         className={cn(
-          "group/row relative flex min-h-9 items-center gap-1.5 py-1 sm:py-0 border-b border-border-subtle pr-3 pl-2 text-ui sm:pr-4 sm:pl-3",
+          "group/row relative flex min-h-9 items-center gap-1.5 py-1 sm:py-0 pr-3 pl-2 text-ui sm:pr-4 sm:pl-3",
           "hover:bg-muted/60 active:bg-muted",
           selected && "bg-selected hover:bg-selected",
           focused && "bg-muted/60 shadow-[inset_2px_0_0_var(--brand)]",

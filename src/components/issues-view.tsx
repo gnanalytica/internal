@@ -1244,7 +1244,7 @@ export function IssuesView({
                 type="button"
                 onClick={() => toggleGroup(g.key)}
                 aria-expanded={!foldedGroups.has(g.key)}
-                className="sticky top-0 z-10 flex h-8 w-full items-center gap-2 border-b border-border-subtle bg-surface/95 px-3 text-left backdrop-blur sm:px-4"
+                className="sticky top-0 z-10 flex h-8 w-full items-center gap-2 bg-muted/50 px-3 text-left backdrop-blur sm:px-4"
               >
                 <ChevronRight
                   className={cn(
@@ -1340,7 +1340,7 @@ export function IssuesView({
                 <button
                   ref={revealWhenVisible}
                   onClick={() => showMore(g.key)}
-                  className="h-8 w-full border-b border-border-subtle px-4 text-left text-xs text-muted-foreground hover:bg-muted/60 hover:text-foreground sm:pl-12"
+                  className="h-8 w-full px-4 text-left text-xs text-muted-foreground hover:bg-muted/60 hover:text-foreground sm:pl-12"
                 >
                   Show {Math.min(GROUP_PAGE, g.rows.length - pages[gi])} more
                 </button>
