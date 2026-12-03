@@ -16,7 +16,7 @@ import { prefetchPeek } from "@/lib/peek-cache";
 import { assigneePatch, useIssueSave, type IssuePatcher } from "@/lib/use-issue-save";
 import { setIssueAssignees, updateIssue } from "@/lib/actions";
 import { dueLabel, type DueTone } from "@/lib/my-work";
-import type { IssueListItem, Member } from "@/lib/types";
+import type { Cycle, IssueListItem, Label, Member, Project } from "@/lib/types";
 import { issueIdentifier } from "@/lib/types";
 import type { PriorityId, StatusId } from "@/lib/constants";
 import { cn } from "@/lib/utils";
@@ -52,6 +52,9 @@ export function IssueRow({
   hidden,
   onPatch,
   onOpen,
+  labels,
+  projects,
+  cycles,
 }: {
   issue: IssueListItem;
   members: Member[];
@@ -81,6 +84,10 @@ export function IssueRow({
   onPatch?: IssuePatcher;
   /** When set, a plain click opens the task here (the peek); a modified click still follows the link. */
   onOpen?: () => void;
+  /** Choices the right-click menu offers for labels, project and cycle; each submenu is hidden without them. */
+  labels?: Label[];
+  projects?: Project[];
+  cycles?: Cycle[];
 }) {
   const shows = (col: string) => !hidden?.has(col);
   const save = useIssueSave(issue, onPatch);
@@ -104,7 +111,14 @@ export function IssueRow({
   };
 
   return (
-    <IssueContextMenu issue={issue} members={members} onPatch={onPatch}>
+    <IssueContextMenu
+      issue={issue}
+      members={members}
+      onPatch={onPatch}
+      labels={labels}
+      projects={projects}
+      cycles={cycles}
+    >
       <div
         data-select-id={onToggleSelect ? issue.id : undefined}
         className={cn(

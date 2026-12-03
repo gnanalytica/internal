@@ -1190,6 +1190,9 @@ export function IssuesView({
                       focused={focus === issue.id}
                       hidden={hidden}
                       onPatch={patchIssue}
+                      labels={labels}
+                      projects={projects}
+                      cycles={cycles}
                       onOpen={() => setPeekId(issue.id)}
                       onToggleSelect={() => toggleSelect(issue.id)}
                       onSelectPointerDown={(e) => selectPointerDown(issue.id, e)}
@@ -1224,6 +1227,9 @@ export function IssuesView({
                           focused={focus === child.id}
                           hidden={hidden}
                           onPatch={patchIssue}
+                          labels={labels}
+                          projects={projects}
+                          cycles={cycles}
                           onOpen={() => setPeekId(child.id)}
                           onToggleSelect={() => toggleSelect(child.id)}
                           onSelectPointerDown={(e) => selectPointerDown(child.id, e)}
