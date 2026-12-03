@@ -7,6 +7,7 @@ import { db } from "@/db";
 import { contentItems, deals, slackChannelRules, slackThreads } from "@/db/schema";
 import { prospectDealName } from "@/lib/prospects/deal-plan";
 import { stageIndex } from "@/lib/prospects/parse";
+import { touchWorthPosting } from "@/lib/prospects/touch";
 import { STAGES } from "@/lib/prospects/schema";
 import { getReadyBot } from "./bot";
 import { eventLine, recordMessage, type RecordSnapshot } from "./cards";
@@ -82,6 +83,11 @@ async function deliver(workspaceId: string, ev: SlackEventInput): Promise<void> 
     .from(slackChannelRules)
     .where(eq(slackChannelRules.workspaceId, workspaceId));
   if (!rules.some((r) => r.events.includes(ev.type))) return;
+  // A touch is posted only when it says something; a no-answer stays in the app.
+  if (ev.type === "prospect.touch_logged") {
+    const t = ev.prospect?.touch;
+    if (!t || !touchWorthPosting(t)) return;
+  }
 
   const type = recordTypeOf(ev.type);
   const snap = await loadSnapshot(workspaceId, type, ev.recordId, ev.prospect);

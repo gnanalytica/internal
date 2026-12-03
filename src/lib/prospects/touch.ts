@@ -100,3 +100,12 @@ export function touchNote(t: Touch): ProspectTouchNote {
     learnt,
   };
 }
+
+/**
+ * Whether a logged touch is worth a Slack post of its own: it carries real
+ * notes (someone spoke or replied) or something learnt. A no-answer or a plain
+ * "sent" is bookkeeping — it stays in the app, not the channel.
+ */
+export function touchWorthPosting(t: Pick<ProspectTouchNote, "outcome" | "summary" | "learnt">): boolean {
+  return t.learnt.length > 0 || (needsSummary(t.outcome) && t.summary.trim() !== "");
+}

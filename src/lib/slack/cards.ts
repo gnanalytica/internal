@@ -248,7 +248,7 @@ function dayMonth(iso: string): string {
 export function touchLines(t: ProspectTouchNote): string {
   const how = [t.channel, t.durationMin ? `${t.durationMin} min` : null, t.outcome].filter(Boolean).map((x) => escapeMrkdwn(String(x))).join(" · ");
   const said = t.summary.replace(/\s+/g, " ").trim();
-  const lines = [said ? `${how}. ${escapeMrkdwn(clip(said, 400))}` : how];
+  const lines = [said ? `${how}. ${escapeMrkdwn(clip(said, 700))}` : how];
   if (t.learnt.length) lines.push(t.learnt.map((f) => `${escapeMrkdwn(f.label)}: ${escapeMrkdwn(clip(f.value, 120))}`).join(" · "));
   if (t.nextStep || t.nextStepDate) {
     const what = t.nextStep ? escapeMrkdwn(clip(t.nextStep, 200)) : "Follow up";
