@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, Pencil } from "lucide-react";
+import { ChevronDown, NotebookPen, Pencil } from "lucide-react";
 import { useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -242,7 +242,17 @@ export function DetailsTab({ ctx, r }: { ctx: Ctx; r: ProspectRecord }) {
           const fields = g.fields.filter((f) => WRITABLE[ctx.kind].has(f.col) || (f.col === "email" && r.email));
           if (!fields.length) return null;
           return (
-            <Section key={g.group} title={g.group}>
+            <Section
+              key={g.group}
+              title={g.group}
+              aside={
+                g.group === "Contact" && (
+                  <button type="button" onClick={() => ctx.onLog()} className="inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium hover:bg-muted">
+                    <NotebookPen className="size-3.5" /> Log a touch
+                  </button>
+                )
+              }
+            >
               <FactTable rows={fields.map((f) => ({ label: f.label, value: WRITABLE[ctx.kind].has(f.col) ? <InlineField ctx={ctx} r={r} f={f} /> : f.get(r) || "Not known yet", missing: !WRITABLE[ctx.kind].has(f.col) && !f.get(r) }))} />
             </Section>
           );

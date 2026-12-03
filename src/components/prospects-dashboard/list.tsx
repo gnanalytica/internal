@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowUp, ChevronDown, Phone, Plus, SlidersHorizontal, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, NotebookPen, Phone, Plus, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 
@@ -93,6 +93,7 @@ export function ListView({
   setLayout,
   onStartCalls,
   onOpenRecord,
+  onLog,
 }: {
   kind: ProspectKind | "";
   setKind: (k: ProspectKind | "") => void;
@@ -119,6 +120,8 @@ export function ListView({
   onStartCalls: () => void;
   /** Opens any record by kind and id — a lead just added, or the existing one a duplicate check found. */
   onOpenRecord: (r: { kind: ProspectKind; id: string }) => void;
+  /** Opens Log a touch for this row, without opening the record first. */
+  onLog: (r: ProspectRow) => void;
 }) {
   const [adding, setAdding] = useState(false);
   const patchRows = usePatchRows();
@@ -360,13 +363,16 @@ export function ListView({
                 {r.nextStepDate && <DueChip date={r.nextStepDate} today={today} />}
               </span>
             </button>
+            <button type="button" aria-label={`Log a touch for ${r.name}`} onClick={() => onLog(r)} className="grid size-8 shrink-0 place-items-center rounded-md border text-muted-foreground hover:bg-muted hover:text-foreground">
+              <NotebookPen className="size-3.5" />
+            </button>
           </li>
         ))}
         {shown.length === 0 && <li className="p-6 text-center text-sm text-muted-foreground">Nothing matches.</li>}
       </ul>
 
       <div className="overflow-x-auto max-md:hidden">
-        <table className="w-full min-w-[900px] table-fixed text-[13px]">
+        <table className="w-full min-w-[940px] table-fixed text-[13px]">
           <thead className="text-left text-xs font-medium text-muted-foreground">
             <tr className="border-b">
               <th className="w-9 py-2 pl-1 font-normal">
@@ -393,6 +399,7 @@ export function ListView({
               <SortHead k="owner" sort={sort} onSort={sortBy} className="w-32">
                 Owner
               </SortHead>
+              <th className="w-10" aria-label="Log a touch" />
             </tr>
           </thead>
           <tbody>
@@ -459,6 +466,17 @@ export function ListView({
                       )}
                     </button>
                   </OwnerPicker>
+                </td>
+                <td className="pr-1 text-right" onClick={(e) => e.stopPropagation()}>
+                  <button
+                    type="button"
+                    aria-label={`Log a touch for ${r.name}`}
+                    title="Log a touch"
+                    onClick={() => onLog(r)}
+                    className="inline-grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover:opacity-100"
+                  >
+                    <NotebookPen className="size-3.5" />
+                  </button>
                 </td>
               </tr>
             ))}
