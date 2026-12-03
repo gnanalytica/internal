@@ -633,7 +633,7 @@ export function CycleRing({
         stroke="currentColor"
         strokeWidth="1.8"
         strokeLinecap="round"
-        strokeDasharray={`${f * circ} ${circ}`}
+        strokeDasharray={`${(f * circ).toFixed(2)} ${circ.toFixed(2)}`}
       />
     </svg>
   );
