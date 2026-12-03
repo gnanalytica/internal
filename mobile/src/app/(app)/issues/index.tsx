@@ -3,6 +3,8 @@ import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
 
+import { dueLabel } from "@/lib/format";
+import type { Issue } from "@/features/issues/api";
 import { QuickAdd } from "@/features/issues/quick-add";
 
 import { Fab, Picker, Segmented } from "@/components/ui";
@@ -10,13 +12,21 @@ import { IssueList } from "@/features/issues/issue-list";
 import { projectsQuery } from "@/features/workspace/api";
 import { useTheme } from "@/theme";
 
+type View2 = "open" | "mine" | "overdue" | "no-estimate" | "unassigned" | "all";
+
+const PREDICATES: Partial<Record<View2, (i: Issue) => boolean>> = {
+  overdue: (i) => dueLabel(i.dueDate)?.late === true,
+  "no-estimate": (i) => i.estimate == null,
+  unassigned: (i) => !i.assignee && !(i.assignees?.length),
+};
+
 /** "Tasks" — every issue in the workspace, or one project's with ?project=. */
 export default function Tasks() {
   const { space } = useTheme();
   const params = useLocalSearchParams<{ project?: string }>();
   const projects = useQuery(projectsQuery).data ?? [];
   const [project, setProject] = useState<string | null>(params.project ?? null);
-  const [view, setView] = useState<"open" | "mine" | "all">("open");
+  const [view, setView] = useState<View2>("open");
   const [picking, setPicking] = useState(false);
   const current = projects.find((p) => p.id === project);
   return (
@@ -25,14 +35,18 @@ export default function Tasks() {
       <IssueList
         filters={{ ...(project ? { project } : {}), ...(view === "mine" ? { mine: true } : {}) }}
         hideDone={view !== "all"}
+        where={PREDICATES[view]}
         header={
           <View style={{ padding: space.lg, paddingBottom: space.sm, gap: space.sm }}>
             <Segmented
               value={view === "open" ? (project ? "project" : "open") : view}
-              onChange={(v) => (v === "project" ? setPicking(true) : setView(v as "open" | "mine" | "all"))}
+              onChange={(v) => (v === "project" ? setPicking(true) : setView(v as View2))}
               options={[
                 { value: "open", label: "Open" },
                 { value: "mine", label: "My open" },
+                { value: "overdue", label: "Overdue" },
+                { value: "no-estimate", label: "No estimate" },
+                { value: "unassigned", label: "Unassigned" },
                 { value: "all", label: "All" },
                 { value: "project", label: current ? current.key : "Project…" },
               ]}

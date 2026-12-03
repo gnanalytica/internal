@@ -290,3 +290,10 @@ export async function createProjectPage(projectId: string, title = "Untitled"): 
   await invalidate(["project", projectId, "pages"], ["pages"]);
   return res.data;
 }
+
+/** Move a cycle's unfinished tasks into the next cycle (created when there isn't one). */
+export async function rollOverCycle(id: string, projectId: string): Promise<{ moved: number; created: boolean; cycle: { id: string; name: string } | null }> {
+  const res = await api.post<ItemResponse<{ moved: number; created: boolean; cycle: { id: string; name: string } | null }>>(`/cycles/${id}/rollover`, {});
+  await invalidate(["cycles"], ["cycle", id], ["project", projectId], ["issues"]);
+  return res.data;
+}
