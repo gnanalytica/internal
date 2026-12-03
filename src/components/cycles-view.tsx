@@ -6,11 +6,13 @@ import { useTransition } from "react";
 import { Plus, Timer } from "lucide-react";
 
 import { CadenceEditor } from "@/components/cadence-editor";
+import { CycleScheduleEditor } from "@/components/cycle-schedule-editor";
 import { CycleVelocity } from "@/components/cycle-velocity";
 import { Button } from "@/components/ui/button";
 import { createCycle } from "@/lib/actions";
 import { cycleSubtitle } from "@/lib/cycle-format";
 import type { CycleCadence } from "@/lib/cycle-cadence";
+import type { CycleSchedule } from "@/lib/cycle-schedule";
 import type { CycleWithCount } from "@/lib/types";
 import { cycleStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -46,6 +48,7 @@ export function CyclesView({
   cycles,
   projectId,
   cadence = null,
+  schedule = null,
   outstandingPoints = 0,
   nowISO,
   hideCreate = false,
@@ -55,6 +58,7 @@ export function CyclesView({
   projectId?: string;
   /** The project's standing ceremonies; editable only on a project surface. */
   cadence?: CycleCadence | null;
+  schedule?: CycleSchedule | null;
   /** Open points on this project, for the velocity projection. */
   outstandingPoints?: number;
   /** Server-rendered "now", so velocity doesn't shift between server and client. */
@@ -83,6 +87,7 @@ export function CyclesView({
               nowISO={nowISO}
             />
           )}
+          {projectId && <CycleScheduleEditor projectId={projectId} schedule={schedule} />}
           {projectId && <CadenceEditor projectId={projectId} cadence={cadence} />}
           {cycles.length === 0 ? (
             <div className="flex flex-col items-center gap-3 py-20 text-center">

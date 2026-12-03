@@ -5,6 +5,7 @@ import { and, asc, eq, gt, gte, inArray, max, notInArray, sql } from "drizzle-or
 import { db } from "@/db";
 import { activity, cycles, issues, projects } from "@/db/schema";
 import { ceremonyTasksFor, isCadenceEmpty } from "@/lib/cycle-cadence";
+import { normalizeSchedule, planCycles } from "@/lib/cycle-schedule";
 import { cycleStatus, type Cycle } from "@/lib/types";
 
 /**
@@ -89,6 +90,52 @@ async function insertCycle(workspaceId: string, projectId: string, startDate: Da
     .values({ workspaceId, projectId, name: `Cycle ${number}`, number, startDate, endDate })
     .returning();
   return created;
+}
+
+/**
+ * Create whatever cycles a project's schedule says should exist by now: the
+ * current one plus the next few, back to back (see `planCycles`). Each new cycle
+ * gets the project's cadence ceremonies. Returns how many it created; zero when
+ * the schedule is off or nothing is missing, so it is safe to call any time.
+ */
+export async function ensureScheduledCycles(workspaceId: string, projectId: string, now: Date): Promise<number> {
+  const [project] = await db
+    .select({ schedule: projects.cycleSchedule, ownerId: projects.ownerId })
+    .from(projects)
+    .where(and(eq(projects.workspaceId, workspaceId), eq(projects.id, projectId)))
+    .limit(1);
+  if (!project?.schedule) return 0;
+  const schedule = normalizeSchedule(project.schedule);
+  if (!schedule.enabled) return 0;
+
+  const existing = await db
+    .select({ endDate: cycles.endDate })
+    .from(cycles)
+    .where(and(eq(cycles.workspaceId, workspaceId), eq(cycles.projectId, projectId)));
+  const plan = planCycles(schedule, existing, now);
+  for (const p of plan) {
+    const created = await insertCycle(workspaceId, projectId, p.startDate, p.endDate);
+    await stampCadence(workspaceId, project.ownerId, created);
+  }
+  return plan.length;
+}
+
+/** The daily job's first step: keep every scheduled project stocked with cycles. */
+export async function autoCreateScheduledCycles(now: Date): Promise<{ workspaceId: string; projectId: string; created: number }[]> {
+  const rows = await db
+    .select({ id: projects.id, workspaceId: projects.workspaceId, schedule: projects.cycleSchedule })
+    .from(projects)
+    .where(sql`${projects.cycleSchedule}->>'enabled' = 'true'`);
+  const out: { workspaceId: string; projectId: string; created: number }[] = [];
+  for (const r of rows) {
+    try {
+      const created = await ensureScheduledCycles(r.workspaceId, r.id, now);
+      if (created > 0) out.push({ workspaceId: r.workspaceId, projectId: r.id, created });
+    } catch (err) {
+      console.error("[cycles] scheduled create failed", r.id, err);
+    }
+  }
+  return out;
 }
 
 /**

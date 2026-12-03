@@ -8,6 +8,7 @@ import { DepartmentHeader } from "@/components/department-header";
 import { IssuesView } from "@/components/issues-view";
 import { Button } from "@/components/ui/button";
 import type { CycleCadence } from "@/lib/cycle-cadence";
+import type { CycleSchedule } from "@/lib/cycle-schedule";
 import type { CycleWithCount, IssueListItem, TaskContext } from "@/lib/types";
 
 const TABS = ["tasks", "cycles"] as const;
@@ -27,6 +28,7 @@ export function EngineeringView({
   ctx,
   cycles,
   cadence,
+  schedule,
   outstandingPoints,
   nowISO,
   initialTab,
@@ -37,6 +39,7 @@ export function EngineeringView({
   ctx: TaskContext;
   cycles: CycleWithCount[];
   cadence: CycleCadence | null;
+  schedule: CycleSchedule | null;
   /** Open points on this project, for the velocity projection. */
   outstandingPoints: number;
   /** Server-rendered "now", so velocity doesn't shift between server and client. */
@@ -90,7 +93,7 @@ export function EngineeringView({
             embedded
           />
         ) : (
-          <CyclesView cycles={cycles} projectId={projectId} cadence={cadence} outstandingPoints={outstandingPoints} nowISO={nowISO} hideCreate />
+          <CyclesView cycles={cycles} projectId={projectId} cadence={cadence} schedule={schedule} outstandingPoints={outstandingPoints} nowISO={nowISO} hideCreate />
         )}
       </div>
     </div>

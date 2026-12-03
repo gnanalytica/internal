@@ -69,7 +69,8 @@ import {
   normalizeCadence,
   type CycleCadence,
 } from "@/lib/cycle-cadence";
-import { rollOverCore, stampCadence } from "@/lib/cycle-rollover";
+import { ensureScheduledCycles, rollOverCore, stampCadence } from "@/lib/cycle-rollover";
+import { normalizeSchedule, type CycleSchedule } from "@/lib/cycle-schedule";
 import { PROSPECTS_PRODUCT_KEY } from "@/lib/prospects/schema";
 import { clampPointsDone } from "@/lib/points";
 import { callClaudeJson, isAiConfigured } from "@/lib/ai";
@@ -1769,6 +1770,22 @@ export async function updateCycleCadence(projectId: string, cadence: CycleCadenc
     .where(and(eq(projects.workspaceId, ws.id), eq(projects.id, projectId)));
   invalidate(ws.id, "projects");
   return normalized;
+}
+
+/**
+ * Save a project's cycle schedule and, when it is on, create the cycles it calls
+ * for right away. Existing cycles are never changed or removed.
+ */
+export async function updateCycleSchedule(projectId: string, schedule: CycleSchedule) {
+  const ws = await getWorkspace();
+  const normalized = normalizeSchedule(schedule);
+  await db
+    .update(projects)
+    .set({ cycleSchedule: normalized })
+    .where(and(eq(projects.workspaceId, ws.id), eq(projects.id, projectId)));
+  const created = normalized.enabled ? await ensureScheduledCycles(ws.id, projectId, new Date()) : 0;
+  invalidate(ws.id, "projects", "cycles", "issues");
+  return { schedule: normalized, created };
 }
 
 /**

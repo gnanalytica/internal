@@ -54,6 +54,7 @@ export default async function ProjectEngineeringPage({
       ctx={ctx}
       cycles={cycles}
       cadence={project.cycleCadence}
+      schedule={project.cycleSchedule}
       outstandingPoints={outstandingPoints}
       nowISO={new Date().toISOString()}
       initialTab={tab}

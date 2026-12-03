@@ -1,5 +1,6 @@
 import { relations, sql } from "drizzle-orm";
 import type { CycleCadence } from "@/lib/cycle-cadence";
+import type { CycleSchedule } from "@/lib/cycle-schedule";
 import type { ContentDetails } from "@/lib/marketing";
 import type { PricingModel } from "@/lib/pricing";
 import type { StrategyModel } from "@/lib/strategy";
@@ -108,6 +109,9 @@ export const projects = pgTable(
     // Repeating ceremonies stamped into every cycle (planning, standup, retro).
     // Shape is defined once in src/lib/cycle-cadence.ts. null = no cadence.
     cycleCadence: jsonb("cycle_cadence").$type<CycleCadence | null>(),
+    // How long a cycle runs and when it starts; when enabled the project keeps its
+    // current + upcoming cycles created. Shape is in src/lib/cycle-schedule.ts.
+    cycleSchedule: jsonb("cycle_schedule").$type<CycleSchedule | null>(),
     // Builder hat: the person who owns making this product work. null = open seat.
     ownerId: uuid("owner_id").references(() => users.id, {
       onDelete: "set null",
