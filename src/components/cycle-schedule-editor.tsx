@@ -6,7 +6,7 @@ import { CalendarClock, ChevronDown, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { updateCycleSchedule } from "@/lib/actions";
+import { applyCycleScheduleToAll, updateCycleSchedule } from "@/lib/actions";
 import { DEFAULT_SCHEDULE, normalizeSchedule, UPCOMING, type CycleSchedule } from "@/lib/cycle-schedule";
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -46,6 +46,19 @@ export function CycleScheduleEditor({
         router.refresh();
       } catch (e) {
         toast.error(e instanceof Error ? e.message : "Couldn't save the schedule");
+      }
+    });
+  }
+
+  function applyAll() {
+    if (!window.confirm("Use this schedule for every project? Their current schedules are replaced.")) return;
+    start(async () => {
+      try {
+        const res = await applyCycleScheduleToAll(draft);
+        toast.success(`Applied to ${res.projects} projects${res.created ? ` — created ${res.created} cycles` : ""}`);
+        router.refresh();
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Couldn't apply the schedule");
       }
     });
   }
@@ -116,9 +129,14 @@ export function CycleScheduleEditor({
             {`Keeps the current cycle plus the next ${UPCOMING} ready, and a daily job tops them up. Unfinished work rolls into the next cycle when one ends. Existing cycles aren't changed.`}
           </p>
 
-          <Button size="sm" className="h-7" onClick={save} disabled={!dirty || pending}>
-            {pending ? "Saving…" : "Save schedule"}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button size="sm" className="h-7" onClick={save} disabled={!dirty || pending}>
+              {pending ? "Saving…" : "Save schedule"}
+            </Button>
+            <Button size="sm" variant="ghost" className="h-7" onClick={applyAll} disabled={pending}>
+              Use for all projects
+            </Button>
+          </div>
         </div>
       )}
     </div>

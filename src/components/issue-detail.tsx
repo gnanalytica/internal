@@ -239,8 +239,15 @@ export function IssueDetail({
                 void updateIssue(issue.id, { title: e.target.value.trim() || "Untitled task" });
               }}
               rows={1}
+              ref={(t) => {
+                // Fit a long title on first paint, not only after typing.
+                if (t) {
+                  t.style.height = "auto";
+                  t.style.height = `${t.scrollHeight}px`;
+                }
+              }}
               placeholder="Task title"
-              className="w-full resize-none overflow-hidden bg-transparent text-2xl font-semibold leading-snug outline-none placeholder:text-muted-foreground/40"
+              className="w-full resize-none overflow-hidden bg-transparent text-[1.75rem] font-semibold leading-tight tracking-tight outline-none placeholder:text-muted-foreground/40"
               onInput={(e) => {
                 const t = e.currentTarget;
                 t.style.height = "auto";

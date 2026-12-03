@@ -6,6 +6,7 @@ import { useRef, useState } from "react";
 
 import {
   CyclePicker,
+  CycleRing,
   DuePicker,
   EstimatePicker,
   LabelPicker,
@@ -26,7 +27,7 @@ import type { Cycle, IssueListItem, Label, Member, Project } from "@/lib/types";
 import { issueIdentifier } from "@/lib/types";
 import type { PriorityId, StatusId } from "@/lib/constants";
 import { cn } from "@/lib/utils";
-import { Ban, CalendarClock, ListTree, Tag, Timer } from "lucide-react";
+import { Ban, CalendarClock, ListTree, Tag } from "lucide-react";
 
 /** Face of an inline-edit button: quiet until hovered, like the chips it replaces. */
 const chipCls =
@@ -333,7 +334,7 @@ export function IssueRow({
                     className="flex h-6 max-w-full items-center gap-1 rounded-md bg-muted/70 px-1.5 text-[12px] text-muted-foreground"
                     title={issue.cycle.name}
                   >
-                    <Timer className="size-3 shrink-0" />
+                    <CycleRing cycle={issue.cycle} now={now ?? fallbackNow} className="size-3 text-brand" />
                     <span className="truncate">{issue.cycle.name}</span>
                   </span>
                 ) : (
