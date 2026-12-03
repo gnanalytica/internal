@@ -1,12 +1,13 @@
 "use client";
 
-import { ArrowDown, ArrowUp, ChevronDown, NotebookPen, Phone, Plus, SlidersHorizontal, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, Mail, MessageCircle, NotebookPen, Phone, Plus, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { saveProspects } from "@/lib/prospects/actions";
+import { mailtoHref, telHref, whatsappHref } from "@/lib/prospects/contact";
 import { KIND_LABEL, PROSPECT_KINDS, STAGES, UNSCORED_KINDS, type ProspectKind } from "@/lib/prospects/schema";
 import { SAVED_VIEWS, type ProspectRow } from "@/lib/prospects/stats";
 import { cn } from "@/lib/utils";
@@ -14,6 +15,7 @@ import { AddLeadDialog } from "./add-lead-dialog";
 import { BandBadge, DatePicker, DueChip, FilterMenu, KindDot, LayoutSwitch, LinkedInGlyph, Owner, OwnerPicker, StageDot, StagePill, type ProspectLayout } from "./bits";
 import { rowKey as keyOf, usePatchRows, useRowSave } from "./optimistic";
 import { applyFilters, FilterBar, type Filters } from "./pipeline";
+import { fetchDetail, type LogOpts } from "./record";
 import { useStageMove } from "./stage-check";
 
 const PAGE = 100;
@@ -121,7 +123,7 @@ export function ListView({
   /** Opens any record by kind and id — a lead just added, or the existing one a duplicate check found. */
   onOpenRecord: (r: { kind: ProspectKind; id: string }) => void;
   /** Opens Log a touch for this row, without opening the record first. */
-  onLog: (r: ProspectRow) => void;
+  onLog: (r: ProspectRow, o?: LogOpts) => void;
 }) {
   const [adding, setAdding] = useState(false);
   const patchRows = usePatchRows();
@@ -130,6 +132,21 @@ export function ListView({
   const sort = parseSort(sortValue);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [limit, setLimit] = useState(PAGE);
+  // The row has only whether there is a number; the record has the number and the drafted message.
+  const reach = async (r: ProspectRow, how: "call" | "whatsapp" | "email") => {
+    try {
+      const rec = (await fetchDetail({ kind: r.kind, id: r.id }, new AbortController().signal))?.record;
+      if (!rec) return toast.error("Couldn't find that record");
+      const href = how === "call" ? telHref(rec.phone) : how === "whatsapp" ? whatsappHref(rec.phone, rec.drafts.whatsapp) : mailtoHref(rec.email, rec.drafts.email);
+      if (!href) return toast.error(how === "email" ? "No email yet" : "No phone number yet");
+      if (how === "whatsapp") window.open(href, "_blank", "noopener");
+      else window.location.href = href;
+      // Back from the call or chat, ask how it went while it is fresh.
+      if (how !== "email") setTimeout(() => onLog(r, { channel: how === "call" ? "Call" : "WhatsApp", outcome: how === "call" ? "Connected" : "Sent" }), 400);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Couldn't open that");
+    }
+  };
   const [pending, start] = useTransition();
   const ctx = { person: me, today };
   const ofKind = useMemo(() => (kind ? rows.filter((r) => r.kind === kind) : rows), [rows, kind]);
@@ -363,9 +380,24 @@ export function ListView({
                 {r.nextStepDate && <DueChip date={r.nextStepDate} today={today} />}
               </span>
             </button>
-            <button type="button" aria-label={`Log a touch for ${r.name}`} onClick={() => onLog(r)} className="grid size-8 shrink-0 place-items-center rounded-md border text-muted-foreground hover:bg-muted hover:text-foreground">
-              <NotebookPen className="size-3.5" />
-            </button>
+            <div className="flex shrink-0 flex-col gap-1.5">
+              <div className="flex gap-1.5">
+                <button type="button" aria-label={`Call ${r.name}`} disabled={!r.hasPhone} onClick={() => void reach(r, "call")} className="grid size-9 place-items-center rounded-full border text-foreground hover:bg-muted disabled:opacity-35">
+                  <Phone className="size-4" />
+                </button>
+                <button type="button" aria-label={`WhatsApp ${r.name}`} disabled={!r.hasPhone} onClick={() => void reach(r, "whatsapp")} className="grid size-9 place-items-center rounded-full border text-foreground hover:bg-muted disabled:opacity-35">
+                  <MessageCircle className="size-4" />
+                </button>
+              </div>
+              <div className="flex gap-1.5">
+                <button type="button" aria-label={`Email ${r.name}`} disabled={!r.hasEmail} onClick={() => void reach(r, "email")} className="grid size-9 place-items-center rounded-full border text-foreground hover:bg-muted disabled:opacity-35">
+                  <Mail className="size-4" />
+                </button>
+                <button type="button" aria-label={`Log a touch for ${r.name}`} onClick={() => onLog(r)} className="grid size-9 place-items-center rounded-full border text-foreground hover:bg-muted disabled:opacity-35">
+                  <NotebookPen className="size-4" />
+                </button>
+              </div>
+            </div>
           </li>
         ))}
         {shown.length === 0 && <li className="p-6 text-center text-sm text-muted-foreground">Nothing matches.</li>}
