@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useOptimistic, useState, useTransition } from "react";
 import { ArrowUp, X } from "lucide-react";
 import { toast } from "sonner";
 
@@ -145,7 +145,10 @@ export function IssueTimeline({
 }) {
   const router = useRouter();
   const [body, setBody] = useState("");
-  const [pending, startTransition] = useTransition();
+  const [, startTransition] = useTransition();
+  // A posted comment shows at once; it is replaced by the saved one when the
+  // refresh lands, or drops out again if the save fails.
+  const [shown, addOptimistic] = useOptimistic(timeline, (cur: TimelineItem[], c: TimelineItem) => [...cur, c]);
   const mention = useMentionAutocomplete({ members, value: body, onChange: setBody });
   const { textareaRef, suggestions, activeIndex } = mention;
 
@@ -161,14 +164,24 @@ export function IssueTimeline({
   function submit() {
     if (!body.trim()) return;
     const text = body;
+    const me = members.find((m) => m.id === currentUserId) ?? null;
+    setBody("");
+    mention.close();
     startTransition(async () => {
+      addOptimistic({
+        kind: "comment",
+        id: `pending-${Date.now()}`,
+        createdAt: new Date(),
+        author: me,
+        body: text,
+        reactions: [],
+      });
       try {
         await addComment(issueId, text);
-        setBody("");
-        mention.close();
         router.refresh();
       } catch (e) {
-        // The draft stays in the box so nothing typed is lost.
+        // The draft goes back in the box so nothing typed is lost.
+        setBody(text);
         toast.error(e instanceof Error ? e.message : "Couldn't post that comment");
       }
     });
@@ -181,7 +194,7 @@ export function IssueTimeline({
       </h3>
 
       <div className="space-y-3">
-        {timeline.map((item) =>
+        {shown.map((item) =>
           item.kind === "comment" ? (
             <div key={item.id} className="group flex gap-2.5">
               <UserAvatar
@@ -200,7 +213,7 @@ export function IssueTimeline({
                   <span className="text-[11px] text-muted-foreground">
                     <RelativeTime date={item.createdAt} />
                   </span>
-                  {(canModerate || (currentUserId && item.author?.id === currentUserId)) && (
+                  {!item.id.startsWith("pending-") && (canModerate || (currentUserId && item.author?.id === currentUserId)) && (
                     <button
                       onClick={() =>
                         startTransition(async () => {
@@ -220,10 +233,12 @@ export function IssueTimeline({
                   )}
                 </div>
                 <CommentBody body={item.body} members={members} />
-                <ReactionBar
-                  reactions={item.reactions}
-                  onToggle={(emoji) => react(item.id, emoji)}
-                />
+                {!item.id.startsWith("pending-") && (
+                  <ReactionBar
+                    reactions={item.reactions}
+                    onToggle={(emoji) => react(item.id, emoji)}
+                  />
+                )}
               </div>
             </div>
           ) : (
@@ -245,7 +260,7 @@ export function IssueTimeline({
             </div>
           ),
         )}
-        {timeline.length === 0 && (
+        {shown.length === 0 && (
           <p className="text-xs text-muted-foreground">No activity yet.</p>
         )}
       </div>
@@ -299,7 +314,7 @@ export function IssueTimeline({
             size="icon"
             className="size-7 rounded-full"
             onClick={submit}
-            disabled={pending || !body.trim()}
+            disabled={!body.trim()}
             aria-label="Post comment"
           >
             <ArrowUp className="size-4" />

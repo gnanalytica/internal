@@ -5,9 +5,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useOptimistic, useState, useTransition } from "react";
 import {
+  CalendarClock,
+  CalendarPlus,
   ChevronRight,
   CornerLeftUp,
   FileText,
+  Gauge,
   Link2,
   MoreHorizontal,
   Plus,
@@ -388,28 +391,6 @@ export function IssueDetail({
                   })}
               />
             </PropRow>
-            <PropRow label="Labels">
-              <div className="flex flex-col items-start gap-1">
-                {issue.labels.length > 0 && <LabelChips labels={issue.labels} max={6} />}
-                <LabelPicker
-                  labels={labels}
-                  value={issue.labels.map((l) => l.id)}
-                  onChange={(ids) =>
-                    persist(() => setIssueLabels(issue.id, ids), {
-                      labels: ids.flatMap((id) => labels.filter((l) => l.id === id)),
-                    })
-                  }
-                  onCreate={createLabel}
-                />
-              </div>
-            </PropRow>
-            <PropRow label="Project">
-              <ProjectPicker
-                projects={projects}
-                value={issue.projectId}
-                onChange={(v) => persist(() => updateIssue(issue.id, { projectId: v }), { projectId: v })}
-              />
-            </PropRow>
             <PropRow label="Cycle">
               <div className="flex items-center gap-1">
                 <CyclePicker
@@ -447,7 +428,8 @@ export function IssueDetail({
                   })
                 }
                 trigger={
-                  <span className={cn(!issue.startDate && "text-muted-foreground")}>
+                  <span className={cn("flex items-center gap-2", !issue.startDate && "text-muted-foreground")}>
+                    <CalendarPlus className="size-4 text-muted-foreground" />
                     {issue.startDate ? format(new Date(issue.startDate), "d MMM yyyy") : "Set start date"}
                   </span>
                 }
@@ -464,10 +446,12 @@ export function IssueDetail({
                 trigger={
                   <span
                     className={cn(
+                      "flex items-center gap-2",
                       !issue.dueDate && "text-muted-foreground",
                       isOverdue(issue.dueDate, issue.status) && "text-destructive",
                     )}
                   >
+                    <CalendarClock className="size-4 text-muted-foreground" />
                     {issue.dueDate ? format(new Date(issue.dueDate), "d MMM yyyy") : "Set due date"}
                   </span>
                 }
@@ -478,7 +462,8 @@ export function IssueDetail({
                 value={issue.estimate ?? null}
                 onChange={(v) => persist(() => updateIssue(issue.id, { estimate: v }), { estimate: v })}
                 trigger={
-                  <span className={cn(issue.estimate == null && "text-muted-foreground")}>
+                  <span className={cn("flex items-center gap-2", issue.estimate == null && "text-muted-foreground")}>
+                    <Gauge className="size-4 text-muted-foreground" />
                     {issue.estimate == null
                       ? "Set estimate"
                       : `${issue.estimate} ${issue.estimate === 1 ? "point" : "points"}`}
@@ -506,6 +491,36 @@ export function IssueDetail({
                 </select>
               </PropRow>
             )}
+          </div>
+
+          <h3 className="mb-1.5 mt-6 text-xs font-medium text-muted-foreground">Labels</h3>
+          <div className="space-y-1">
+            <PropRow label="Labels">
+              <div className="flex flex-col items-start gap-1">
+                {issue.labels.length > 0 && <LabelChips labels={issue.labels} max={6} />}
+                <LabelPicker
+                  labels={labels}
+                  value={issue.labels.map((l) => l.id)}
+                  onChange={(ids) =>
+                    persist(() => setIssueLabels(issue.id, ids), {
+                      labels: ids.flatMap((id) => labels.filter((l) => l.id === id)),
+                    })
+                  }
+                  onCreate={createLabel}
+                />
+              </div>
+            </PropRow>
+          </div>
+
+          <h3 className="mb-1.5 mt-6 text-xs font-medium text-muted-foreground">Project</h3>
+          <div className="space-y-1">
+            <PropRow label="Project">
+              <ProjectPicker
+                projects={projects}
+                value={issue.projectId}
+                onChange={(v) => persist(() => updateIssue(issue.id, { projectId: v }), { projectId: v })}
+              />
+            </PropRow>
           </div>
 
           {/* Relations live with the other metadata (Linear-style). */}
@@ -573,8 +588,8 @@ export function IssueDetail({
 
 function PropRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex min-h-7 items-center gap-2">
-      <span className="w-[4.5rem] shrink-0 text-xs text-muted-foreground">{label}</span>
+    <div className="flex min-h-7 items-center" title={label}>
+      <span className="sr-only">{label}</span>
       <div className="min-w-0 flex-1">{children}</div>
     </div>
   );
