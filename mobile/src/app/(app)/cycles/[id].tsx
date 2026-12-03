@@ -7,6 +7,7 @@ import { IssueList } from "@/features/issues/issue-list";
 import { cycleQuery, type CycleDetail } from "@/features/projects/api";
 import { BurndownChart } from "@/features/projects/charts";
 import { ColorDot, ProgressBar, Stat } from "@/features/projects/components";
+import { cycleWarning } from "@/features/projects/cycle-health";
 import { CycleStateBadge, cycleRange, cycleTiming } from "@/features/projects/cycle-card";
 import { useTheme } from "@/theme";
 
@@ -26,7 +27,8 @@ export default function CycleScreen() {
 }
 
 function CycleHeader({ cycle: c }: { cycle: CycleDetail }) {
-  const { space } = useTheme();
+  const { space, c: colors } = useTheme();
+  const warning = cycleWarning(c);
   const timing = cycleTiming(c);
   const open = c.issueCount - c.doneCount - (c.byStatus.canceled ?? 0);
   return (
@@ -44,6 +46,11 @@ function CycleHeader({ cycle: c }: { cycle: CycleDetail }) {
         {cycleRange(c)}
         {timing ? ` · ${timing}` : ""}
       </Text>
+      {warning ? (
+        <Text variant="small" weight="600" style={{ color: warning.late ? colors.destructive : colors.mutedForeground }}>
+          {warning.text}
+        </Text>
+      ) : null}
       <View style={{ flexDirection: "row", gap: 8 }}>
         <Stat value={`${c.progress.pct}%`} label="done" />
         <Stat value={`${c.points.done}/${c.points.total}`} label="points" />
