@@ -1,8 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useRef, useState } from "react";
 
 import {
   MultiAssigneePicker,
@@ -13,6 +12,8 @@ import {
 import { RelativeTime } from "@/components/relative-time";
 import { IssueContextMenu } from "@/components/issue-context-menu";
 import { LabelChips } from "@/components/label-chips";
+import { prefetchPeek } from "@/lib/peek-cache";
+import { assigneePatch, useIssueSave, type IssuePatcher } from "@/lib/use-issue-save";
 import { setIssueAssignees, updateIssue } from "@/lib/actions";
 import { dueLabel, type DueTone } from "@/lib/my-work";
 import type { IssueListItem, Member } from "@/lib/types";
@@ -49,6 +50,8 @@ export function IssueRow({
   showCreated = true,
   showProject = true,
   hidden,
+  onPatch,
+  onOpen,
 }: {
   issue: IssueListItem;
   members: Member[];
@@ -74,23 +77,34 @@ export function IssueRow({
   showProject?: boolean;
   /** Columns turned off in the list's Display menu: labels, estimate, due, project, assignees. */
   hidden?: ReadonlySet<string>;
+  /** Applies an edit to the list's own state at once; see useIssueSave. */
+  onPatch?: IssuePatcher;
+  /** When set, a plain click opens the task here (the peek); a modified click still follows the link. */
+  onOpen?: () => void;
 }) {
   const shows = (col: string) => !hidden?.has(col);
-  const router = useRouter();
-  const [, startTransition] = useTransition();
+  const save = useIssueSave(issue, onPatch);
   const [fallbackNow] = useState(() => new Date());
   const due = issue.dueDate ? dueLabel(issue.dueDate, now ?? fallbackNow, issue.status) : null;
 
-  const persist = (fn: () => Promise<unknown>) =>
-    startTransition(async () => {
-      await fn();
-      router.refresh();
-    });
-
   const href = `/issues/${issue.id}`;
+  const open = (e: React.MouseEvent) => {
+    if (!onOpen || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    onOpen();
+  };
+  // Warm the peek once the pointer settles on the row, not while it sweeps past.
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const warm = () => {
+    if (!onOpen) return;
+    hoverTimer.current = setTimeout(() => prefetchPeek(issue.id), 60);
+  };
+  const cool = () => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+  };
 
   return (
-    <IssueContextMenu issue={issue} members={members}>
+    <IssueContextMenu issue={issue} members={members} onPatch={onPatch}>
       <div
         data-select-id={onToggleSelect ? issue.id : undefined}
         className={cn(
@@ -100,11 +114,13 @@ export function IssueRow({
           focused && "bg-muted/60 shadow-[inset_2px_0_0_var(--brand)]",
         )}
         aria-current={focused ? "true" : undefined}
+        onPointerEnter={warm}
+        onPointerLeave={cool}
         style={depth ? { paddingLeft: 12 + depth * 22 } : undefined}
       >
         {/* The row-wide hit target. Hidden from assistive tech: the title link
             below is the accessible way in, so the row isn't announced twice. */}
-        <Link href={href} aria-hidden tabIndex={-1} className="absolute inset-0" />
+        <Link href={href} aria-hidden tabIndex={-1} className="absolute inset-0" onClick={open} />
 
         {expandToggle ? (
           <span className="relative">{expandToggle}</span>
@@ -139,12 +155,18 @@ export function IssueRow({
         )}
         <PriorityPicker
           value={issue.priority as PriorityId}
-          onChange={(v) => persist(() => updateIssue(issue.id, { priority: v }))}
+          onChange={(v) => save({ priority: v }, () => updateIssue(issue.id, { priority: v }), {
+              label: `${issueIdentifier(issue)}: priority changed`,
+              run: () => updateIssue(issue.id, { priority: issue.priority }),
+            })}
           compact
         />
         <StatusPicker
           value={issue.status as StatusId}
-          onChange={(v) => persist(() => updateIssue(issue.id, { status: v }))}
+          onChange={(v) => save({ status: v }, () => updateIssue(issue.id, { status: v }), {
+              label: `${issueIdentifier(issue)}: status changed`,
+              run: () => updateIssue(issue.id, { status: issue.status }),
+            })}
           compact
         />
         <span className="hidden w-[4.25rem] shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground sm:block">
@@ -152,6 +174,7 @@ export function IssueRow({
         </span>
         <Link
           href={href}
+          onClick={open}
           className={cn(
             "relative min-w-0 flex-1 truncate rounded-sm outline-offset-2",
             issue.status === "done" || issue.status === "canceled"
@@ -245,7 +268,10 @@ export function IssueRow({
             <MultiAssigneePicker
               members={members}
               value={issue.assignees.map((a) => a.id)}
-              onChange={(ids) => persist(() => setIssueAssignees(issue.id, ids))}
+              onChange={(ids) => save(assigneePatch(members, ids), () => setIssueAssignees(issue.id, ids), {
+                label: `${issueIdentifier(issue)}: assignees changed`,
+                run: () => setIssueAssignees(issue.id, issue.assignees.map((a) => a.id)),
+              })}
               compact
             />
           )}

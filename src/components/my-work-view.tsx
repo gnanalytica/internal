@@ -55,7 +55,7 @@ const BUCKET_PAGE = 8;
  * company's focus. The full filterable list lives one click away in My tasks.
  */
 export function MyWorkView({
-  issues,
+  issues: serverIssues,
   nowISO,
   members,
   projects,
@@ -80,6 +80,15 @@ export function MyWorkView({
   bets: string[];
 }) {
   const [now] = useState(() => new Date(nowISO));
+  // Edits show at once in this copy; a fresh list from the server replaces it.
+  const [issues, setIssues] = useState(serverIssues);
+  const [seenServer, setSeenServer] = useState(serverIssues);
+  if (seenServer !== serverIssues) {
+    setSeenServer(serverIssues);
+    setIssues(serverIssues);
+  }
+  const patchIssue = (id: string, patch: Partial<IssueListItem>) =>
+    setIssues((prev) => prev.map((i) => (i.id === id ? { ...i, ...patch } : i)));
   const groups = useMemo(() => groupMyWork(issues, now), [issues, now]);
   const count = (id: MyWorkBucketId) => groups.find((g) => g.id === id)?.items.length ?? 0;
   const open = issues.filter((i) => i.status !== "done" && i.status !== "canceled").length;
@@ -238,6 +247,7 @@ export function MyWorkView({
                               key={issue.id}
                               issue={issue}
                               members={members}
+                              onPatch={patchIssue}
                               now={now}
                               showAssignees={false}
                               showCreated={false}

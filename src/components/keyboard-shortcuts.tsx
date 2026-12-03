@@ -39,6 +39,8 @@ const HELP = [
   { keys: "D / E", label: "Task list: due date / points" },
   { keys: "⇧C", label: "Task list: move to cycle" },
   { keys: "Space", label: "Task list: peek at task" },
+  { keys: "Click", label: "Task list: peek (⌘-click opens the page)" },
+  { keys: "Z", label: "Task list: undo last change" },
 ];
 
 function isTyping(target: EventTarget | null): boolean {

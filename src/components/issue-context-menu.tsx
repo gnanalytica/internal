@@ -16,6 +16,8 @@ import {
 } from "@/components/ui/context-menu";
 import { UserAvatar } from "@/components/glyphs";
 import { PRIORITIES, STATUSES } from "@/lib/constants";
+import { issueIdentifier } from "@/lib/types";
+import { assigneePatch, useIssueSave, type IssuePatcher } from "@/lib/use-issue-save";
 import { deleteIssue, setIssueAssignees, updateIssue } from "@/lib/actions";
 import type { IssueListItem, Member } from "@/lib/types";
 
@@ -27,14 +29,19 @@ import type { IssueListItem, Member } from "@/lib/types";
 export function IssueContextMenu({
   issue,
   members,
+  onPatch,
   children,
 }: {
   issue: IssueListItem;
   members: Member[];
+  /** The list's optimistic-state hook; see useIssueSave. */
+  onPatch?: IssuePatcher;
   children: React.ReactElement;
 }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
+
+  const save = useIssueSave(issue, onPatch);
 
   const run = (fn: () => Promise<unknown>) =>
     startTransition(async () => {
@@ -52,7 +59,10 @@ export function IssueContextMenu({
             {STATUSES.map((s) => (
               <ContextMenuItem
                 key={s.id}
-                onClick={() => run(() => updateIssue(issue.id, { status: s.id }))}
+                onClick={() => save({ status: s.id }, () => updateIssue(issue.id, { status: s.id }), {
+                  label: `${issueIdentifier(issue)}: status changed`,
+                  run: () => updateIssue(issue.id, { status: issue.status }),
+                })}
               >
                 <span className="size-2.5 rounded-full" style={{ backgroundColor: s.color }} />
                 {s.label}
@@ -67,7 +77,10 @@ export function IssueContextMenu({
             {PRIORITIES.map((p) => (
               <ContextMenuItem
                 key={p.id}
-                onClick={() => run(() => updateIssue(issue.id, { priority: p.id }))}
+                onClick={() => save({ priority: p.id }, () => updateIssue(issue.id, { priority: p.id }), {
+                  label: `${issueIdentifier(issue)}: priority changed`,
+                  run: () => updateIssue(issue.id, { priority: issue.priority }),
+                })}
               >
                 {p.label}
               </ContextMenuItem>
@@ -79,7 +92,7 @@ export function IssueContextMenu({
           <ContextMenuSubTrigger>Assignee</ContextMenuSubTrigger>
           <ContextMenuSubContent>
             <ContextMenuItem
-              onClick={() => run(() => setIssueAssignees(issue.id, []))}
+              onClick={() => save(assigneePatch(members, []), () => setIssueAssignees(issue.id, []))}
             >
               <span className="size-4 rounded-full border border-dashed border-muted-foreground/60" />
               Unassigned
@@ -87,7 +100,7 @@ export function IssueContextMenu({
             {members.map((m) => (
               <ContextMenuItem
                 key={m.id}
-                onClick={() => run(() => setIssueAssignees(issue.id, [m.id]))}
+                onClick={() => save(assigneePatch(members, [m.id]), () => setIssueAssignees(issue.id, [m.id]))}
               >
                 <UserAvatar name={m.name} color={m.avatarColor} className="size-4 text-[8px]" />
                 {m.name}

@@ -246,13 +246,14 @@
   [role="tab"],
   [role="menuitem"],
   summary {
+    /* Snappy, not soft: a hover should land as the pointer does. */
     transition:
-      color 0.15s ease,
-      background-color 0.15s ease,
-      border-color 0.15s ease,
-      box-shadow 0.15s ease,
-      transform 0.15s ease,
-      opacity 0.15s ease;
+      color 0.08s ease-out,
+      background-color 0.08s ease-out,
+      border-color 0.08s ease-out,
+      box-shadow 0.1s ease-out,
+      transform 0.1s ease-out,
+      opacity 0.1s ease-out;
   }
 }
 
@@ -299,6 +300,13 @@
   /* A panel or list arriving: a short rise and fade. */
   .animate-enter {
     animation: enter 0.24s cubic-bezier(0.2, 0, 0, 1) both;
+  }
+  /* A task row landing in a list or group (a status change moves it): a quick fade. */
+  .animate-row {
+    animation: enter-fade 0.14s ease-out both;
+    /* Rows scrolled out of view aren't laid out or painted, so a long list stays light. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 36px;
   }
   .animate-fade {
     animation: enter-fade 0.2s ease both;

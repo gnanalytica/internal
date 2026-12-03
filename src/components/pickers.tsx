@@ -25,9 +25,7 @@ import {
   MILESTONE_STATUSES,
   MILESTONE_STATUS_MAP,
   PRIORITIES,
-  PRIORITY_MAP,
   STATUSES,
-  STATUS_MAP,
   type IssueTypeId,
   type MilestoneStatusId,
   type PriorityId,
@@ -50,6 +48,86 @@ function Dot({ color }: { color: string }) {
   );
 }
 
+/**
+ * One command-style popover for a short fixed list (status, priority): type to
+ * filter, press 1–9 to pick by position, Enter to pick the highlighted row.
+ */
+function ChoicePicker<T extends string>({
+  value,
+  onChange,
+  compact,
+  label,
+  options,
+  icon,
+  name,
+}: {
+  value: T;
+  onChange: (v: T) => void;
+  compact?: boolean;
+  label: string;
+  options: readonly { id: T; label: string }[];
+  icon: (id: T) => React.ReactNode;
+  name: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const current = options.find((o) => o.id === value);
+  const pick = (id: T) => {
+    setOpen(false);
+    if (id !== value) onChange(id);
+  };
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (!o) setQuery("");
+      }}
+    >
+      <PopoverTrigger className={triggerCls} aria-label={label}>
+        {icon(value)}
+        {!compact && <span>{current?.label}</span>}
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-48 p-0">
+        <Command>
+          <CommandInput
+            placeholder={`${name}…`}
+            className="h-9"
+            value={query}
+            onValueChange={setQuery}
+            onKeyDown={(e) => {
+              // With nothing typed, a digit picks that row.
+              if (query === "" && /^[1-9]$/.test(e.key)) {
+                const opt = options[Number(e.key) - 1];
+                if (opt) {
+                  e.preventDefault();
+                  pick(opt.id);
+                }
+              }
+            }}
+          />
+          <CommandList>
+            <CommandEmpty>No match.</CommandEmpty>
+            <CommandGroup>
+              {options.map((o, i) => (
+                <CommandItem key={o.id} value={o.label} onSelect={() => pick(o.id)} className="gap-2">
+                  {icon(o.id)}
+                  <span className="flex-1">{o.label}</span>
+                  {value === o.id ? (
+                    <Check className="size-3.5 opacity-70" />
+                  ) : (
+                    <kbd className="font-mono text-[10px] text-muted-foreground">{i + 1}</kbd>
+                  )}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export function StatusPicker({
   value,
   onChange,
@@ -59,27 +137,16 @@ export function StatusPicker({
   onChange: (v: StatusId) => void;
   compact?: boolean;
 }) {
-  const s = STATUS_MAP[value];
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger className={triggerCls} aria-label="Set status">
-        <StatusIcon status={value} />
-        {!compact && <span>{s?.label}</span>}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-44">
-        {STATUSES.map((st) => (
-          <DropdownMenuItem
-            key={st.id}
-            onClick={() => onChange(st.id)}
-            className="gap-2"
-          >
-            <StatusIcon status={st.id} />
-            <span className="flex-1">{st.label}</span>
-            {value === st.id && <Check className="size-3.5 opacity-70" />}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <ChoicePicker
+      value={value}
+      onChange={onChange}
+      compact={compact}
+      label="Set status"
+      name="Change status"
+      options={STATUSES}
+      icon={(id) => <StatusIcon status={id} />}
+    />
   );
 }
 
@@ -92,27 +159,16 @@ export function PriorityPicker({
   onChange: (v: PriorityId) => void;
   compact?: boolean;
 }) {
-  const p = PRIORITY_MAP[value];
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger className={triggerCls} aria-label="Set priority">
-        <PriorityIcon priority={value} />
-        {!compact && <span>{p?.label}</span>}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-44">
-        {PRIORITIES.map((pr) => (
-          <DropdownMenuItem
-            key={pr.id}
-            onClick={() => onChange(pr.id)}
-            className="gap-2"
-          >
-            <PriorityIcon priority={pr.id} />
-            <span className="flex-1">{pr.label}</span>
-            {value === pr.id && <Check className="size-3.5 opacity-70" />}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <ChoicePicker
+      value={value}
+      onChange={onChange}
+      compact={compact}
+      label="Set priority"
+      name="Set priority"
+      options={PRIORITIES}
+      icon={(id) => <PriorityIcon priority={id} />}
+    />
   );
 }
 
