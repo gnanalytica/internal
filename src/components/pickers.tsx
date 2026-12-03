@@ -607,6 +607,39 @@ export function LabelPicker({
   );
 }
 
+/** A small ring filled by how far through its dates a cycle is. */
+export function CycleRing({
+  cycle,
+  now = new Date(),
+  className,
+}: {
+  cycle: { startDate: Date | string; endDate: Date | string };
+  now?: Date;
+  className?: string;
+}) {
+  const start = new Date(cycle.startDate).getTime();
+  const end = new Date(cycle.endDate).getTime();
+  const f = Math.min(Math.max((now.getTime() - start) / Math.max(end - start, 1), 0), 1);
+  const r = 5.5;
+  const circ = 2 * Math.PI * r;
+  return (
+    <svg viewBox="0 0 14 14" className={cn("size-3.5 shrink-0 -rotate-90", className)} aria-hidden>
+      <circle cx="7" cy="7" r={r} fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="1.8" />
+      <circle
+        cx="7"
+        cy="7"
+        r={r}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeDasharray={`${f * circ} ${circ}`}
+      />
+    </svg>
+  );
+}
+
+
 export function CyclePicker({
   cycles,
   value,
@@ -631,7 +664,7 @@ export function CyclePicker({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger className={triggerClassName ?? triggerCls} aria-label="Set cycle">
-        {trigger ?? <Timer className={cn("size-3.5", c ? "text-foreground" : "text-muted-foreground")} />}
+        {trigger ?? (c ? <CycleRing cycle={c} className="text-brand" /> : <Timer className="size-3.5 text-muted-foreground" />)}
         {!trigger && !compact && (
           <span className="truncate">
             {c ? c.name : "No cycle"}

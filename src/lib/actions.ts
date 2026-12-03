@@ -1819,6 +1819,28 @@ export async function updateCycleSchedule(projectId: string, schedule: CycleSche
 }
 
 /**
+ * Make one schedule every project's schedule (a workspace-wide default; admins
+ * only). Skips confidential projects, which don't run in cycles. Projects can
+ * still be changed one by one afterwards.
+ */
+export async function applyCycleScheduleToAll(schedule: CycleSchedule) {
+  const ws = await getWorkspace();
+  await requireAdmin(ws.id);
+  const normalized = normalizeSchedule(schedule);
+  const rows = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(and(eq(projects.workspaceId, ws.id), eq(projects.confidential, false)));
+  let created = 0;
+  for (const r of rows) {
+    await db.update(projects).set({ cycleSchedule: normalized }).where(eq(projects.id, r.id));
+    if (normalized.enabled) created += await ensureScheduledCycles(ws.id, r.id, new Date());
+  }
+  invalidate(ws.id, "projects", "cycles", "issues");
+  return { projects: rows.length, created };
+}
+
+/**
  * Carry a cycle's unfinished work into the next one.
  *
  * Without this, closing a cycle silently strands whatever didn't land: the
