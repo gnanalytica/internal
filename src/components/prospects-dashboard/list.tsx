@@ -8,11 +8,11 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Button } from "@/components/ui/button";
 import { saveProspects } from "@/lib/prospects/actions";
 import { mailtoHref, telHref, whatsappHref } from "@/lib/prospects/contact";
-import { KIND_LABEL, PROSPECT_KINDS, STAGES, UNSCORED_KINDS, type ProspectKind } from "@/lib/prospects/schema";
+import { KIND_LABEL, PROSPECT_KINDS, STAGES, type ProspectKind } from "@/lib/prospects/schema";
 import { SAVED_VIEWS, type ProspectRow } from "@/lib/prospects/stats";
 import { cn } from "@/lib/utils";
 import { AddLeadDialog } from "./add-lead-dialog";
-import { BandBadge, DatePicker, DueChip, FilterMenu, KindDot, LayoutSwitch, LinkedInGlyph, Owner, OwnerPicker, StageDot, StagePill, type ProspectLayout } from "./bits";
+import { DatePicker, DueChip, FilterMenu, KindDot, LayoutSwitch, LinkedInGlyph, Owner, OwnerPicker, StageDot, StagePill, type ProspectLayout } from "./bits";
 import { rowKey as keyOf, usePatchRows, useRowSave } from "./optimistic";
 import { applyFilters, FilterBar, type Filters } from "./pipeline";
 import { fetchDetail, type LogOpts } from "./record";
@@ -202,7 +202,6 @@ export function ListView({
     else next.add(keyOf(r));
     setChecked(next);
   };
-  const showBand = kind ? !UNSCORED_KINDS.has(kind) : true;
   const counts = useMemo(() => Object.fromEntries(PROSPECT_KINDS.map((k) => [k, rows.filter((r) => r.kind === k).length])), [rows]);
 
   /** Writes the same cells to the selected rows (the first 50) in one batch; the rows change on screen at once. */
@@ -375,7 +374,6 @@ export function ListView({
               </span>
               <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
                 <StagePill stage={r.stage} className="text-xs" />
-                {r.band && <BandBadge band={r.band} score={r.score} />}
                 <span className="truncate">{r.city || r.state || "—"}</span>
                 {r.nextStepDate && <DueChip date={r.nextStepDate} today={today} />}
               </span>
@@ -404,34 +402,29 @@ export function ListView({
       </ul>
 
       <div className="overflow-x-auto max-md:hidden">
-        <table className="w-full min-w-[940px] table-fixed text-[13px]">
+        <table className="w-full min-w-[1040px] table-fixed text-[13px]">
           <thead className="text-left text-xs font-medium text-muted-foreground">
             <tr className="border-b">
               <th className="w-9 py-2 pl-1 font-normal">
                 <input type="checkbox" aria-label="Select all on this page" checked={allOn} onChange={() => setChecked(allOn ? new Set() : new Set(page.map(keyOf)))} className="accent-[var(--brand)]" />
               </th>
-              <SortHead k="name" sort={sort} onSort={sortBy} className="w-[30%] py-2 pr-3 pl-0">
+              <SortHead k="name" sort={sort} onSort={sortBy} className="w-[26%] py-2 pr-3 pl-0">
                 Name
               </SortHead>
-              <SortHead k="stage" sort={sort} onSort={sortBy} className="w-[14%]">
+              <SortHead k="stage" sort={sort} onSort={sortBy} className="w-[13%]">
                 Stage
               </SortHead>
-              {showBand && (
-                <SortHead k="score" sort={sort} onSort={sortBy} className="w-20">
-                  Band
-                </SortHead>
-              )}
-              <SortHead k="city" sort={sort} onSort={sortBy} className="w-[12%]">
+              <SortHead k="city" sort={sort} onSort={sortBy} className="w-[11%]">
                 City
               </SortHead>
               <th className="px-3 font-normal">Next step</th>
-              <SortHead k="due" sort={sort} onSort={sortBy} className="w-32">
+              <SortHead k="due" sort={sort} onSort={sortBy} className="w-28">
                 Due
               </SortHead>
-              <SortHead k="owner" sort={sort} onSort={sortBy} className="w-32">
+              <SortHead k="owner" sort={sort} onSort={sortBy} className="w-28">
                 Owner
               </SortHead>
-              <th className="w-10" aria-label="Log a touch" />
+              <th className="w-24" aria-label="Reach out" />
             </tr>
           </thead>
           <tbody>
@@ -476,7 +469,6 @@ export function ListView({
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </td>
-                {showBand && <td className="px-3">{r.band ? <BandBadge band={r.band} score={r.score} /> : <span className="text-muted-foreground">—</span>}</td>}
                 <td className="truncate px-3">{r.city || <span className="text-muted-foreground">{r.state || "—"}</span>}</td>
                 <td className="truncate px-3 text-muted-foreground">{r.nextStep || "—"}</td>
                 <td className="px-3" onClick={(e) => e.stopPropagation()}>
@@ -499,16 +491,19 @@ export function ListView({
                     </button>
                   </OwnerPicker>
                 </td>
-                <td className="pr-1 text-right" onClick={(e) => e.stopPropagation()}>
-                  <button
-                    type="button"
-                    aria-label={`Log a touch for ${r.name}`}
-                    title="Log a touch"
-                    onClick={() => onLog(r)}
-                    className="inline-grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover:opacity-100"
-                  >
-                    <NotebookPen className="size-3.5" />
-                  </button>
+                <td className="pr-1" onClick={(e) => e.stopPropagation()}>
+                  {/* Hidden until hover on a mouse; always shown on touch screens and for keyboard focus. */}
+                  <div className="flex justify-end gap-0.5 focus-within:opacity-100 group-hover:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:opacity-0">
+                    <button type="button" aria-label={`WhatsApp ${r.name}`} title="WhatsApp" disabled={!r.hasPhone} onClick={() => void reach(r, "whatsapp")} className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30 disabled:hover:bg-transparent">
+                      <MessageCircle className="size-3.5" />
+                    </button>
+                    <button type="button" aria-label={`Email ${r.name}`} title="Email" disabled={!r.hasEmail} onClick={() => void reach(r, "email")} className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30 disabled:hover:bg-transparent">
+                      <Mail className="size-3.5" />
+                    </button>
+                    <button type="button" aria-label={`Log a touch for ${r.name}`} title="Log a touch" onClick={() => onLog(r)} className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30 disabled:hover:bg-transparent">
+                      <NotebookPen className="size-3.5" />
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}
