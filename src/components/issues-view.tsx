@@ -227,6 +227,8 @@ export function IssuesView({
   const [cycleScope, setCycleScope] = useState<CycleScope | null>(null);
   const [fMilestone, setFMilestone] = useState<Set<string>>(new Set());
   const [fBlocked, setFBlocked] = useState<Set<string>>(new Set());
+  /** A quick-tab cut the Filter menu has no control for (due date, estimate). */
+  const [quickPick, setQuickPick] = useState<"overdue" | "no-estimate" | null>(null);
   // Deliberately not persisted or saved into a view: search is how you find one
   // task now, not how you define a view you come back to.
   const [query, setQuery] = useState("");
@@ -299,6 +301,7 @@ export function IssuesView({
       .filter(([k]) => !except.includes(k))
       .every(([, v]) => v.size === 0);
   /** One-click filters over the same model the Filter menu edits. */
+  const OPEN_ONLY = { priority: [], type: [], assignee: [], label: [], cycle: [], milestone: [], blocked: [] };
   const QUICK: { id: string; label: string; active: boolean; apply: () => void }[] = [
     {
       id: "all",
@@ -322,6 +325,24 @@ export function IssuesView({
           },
         ]
       : []),
+    {
+      id: "overdue",
+      label: "Overdue",
+      active: quickPick === "overdue",
+      apply: () => {
+        applyView({ ...currentConfig(), status: OPEN_STATUSES, ...OPEN_ONLY });
+        setQuickPick("overdue");
+      },
+    },
+    {
+      id: "no-estimate",
+      label: "No estimate",
+      active: quickPick === "no-estimate",
+      apply: () => {
+        applyView({ ...currentConfig(), status: OPEN_STATUSES, ...OPEN_ONLY });
+        setQuickPick("no-estimate");
+      },
+    },
     {
       id: "unassigned",
       label: "Unassigned",
@@ -684,16 +705,23 @@ export function IssuesView({
       milestone: fMilestone,
       blocked: fBlocked,
     });
+    const today = istDay(now);
+    const picked =
+      quickPick === "overdue"
+        ? matched.filter((i) => i.dueDate && istDay(i.dueDate) < today)
+        : quickPick === "no-estimate"
+          ? matched.filter((i) => i.estimate == null)
+          : matched;
     const needle = query.trim().toLowerCase();
-    if (!needle) return matched;
-    return matched.filter(
+    if (!needle) return picked;
+    return picked.filter(
       (i) =>
         i.title.toLowerCase().includes(needle) ||
         issueIdentifier(i).toLowerCase().includes(needle) ||
         i.assignee?.name.toLowerCase().includes(needle) ||
         i.milestone?.name.toLowerCase().includes(needle),
     );
-  }, [stamped, fStatus, fPriority, fType, fAssignee, fLabel, effectiveCycle, fMilestone, fBlocked, query]);
+  }, [stamped, fStatus, fPriority, fType, fAssignee, fLabel, effectiveCycle, fMilestone, fBlocked, quickPick, now, query]);
 
   const compare = useMemo(() => issueComparator(sort), [sort]);
 
@@ -941,12 +969,17 @@ export function IssuesView({
 
       {/* Quick filters: the common cuts in one click. */}
       <div className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b px-3 sm:px-4" role="tablist" aria-label="Quick filters">
-        {QUICK.map((q) => (
+        {QUICK.map((raw) => {
+          const q = { ...raw, active: raw.active && (raw.id === "overdue" || raw.id === "no-estimate" || !quickPick) };
+          return (
           <button
             key={q.id}
             role="tab"
             aria-selected={q.active}
-            onClick={q.apply}
+            onClick={() => {
+              setQuickPick(null);
+              q.apply();
+            }}
             className={cn(
               "h-6 shrink-0 rounded-md px-2 text-xs font-medium transition-colors",
               q.active ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground",
@@ -954,7 +987,8 @@ export function IssuesView({
           >
             {q.label}
           </button>
-        ))}
+          );
+        })}
       </div>
 
       {/* Toolbar: find, filter, then how to show it — one line at every width. */}
