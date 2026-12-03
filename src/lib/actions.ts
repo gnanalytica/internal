@@ -69,7 +69,8 @@ import {
   normalizeCadence,
   type CycleCadence,
 } from "@/lib/cycle-cadence";
-import { rollOverCore, stampCadence } from "@/lib/cycle-rollover";
+import { ensureScheduledCycles, rollOverCore, stampCadence } from "@/lib/cycle-rollover";
+import { normalizeSchedule, type CycleSchedule } from "@/lib/cycle-schedule";
 import { PROSPECTS_PRODUCT_KEY } from "@/lib/prospects/schema";
 import { clampPointsDone } from "@/lib/points";
 import { callClaudeJson, isAiConfigured } from "@/lib/ai";
@@ -117,7 +118,7 @@ import {
 import type { PresenceUser } from "@/lib/types";
 import { SELECT_COLORS } from "@/lib/types";
 import { isRelationType } from "@/lib/issue-relations";
-import { extractReferences } from "@/lib/references";
+import { extractReferences, extractUserMentions } from "@/lib/references";
 import { snippetAround } from "@/lib/snippet";
 
 /**
@@ -683,6 +684,18 @@ export async function toggleReaction(commentId: string, emoji: string) {
 
 export async function deleteComment(id: string) {
   const ws = await getWorkspace();
+  const me = await getCurrentUser(ws.id);
+  // Your own comments only — one person shouldn't be able to erase another's
+  // words — with admins as the exception, for moderation.
+  const [row] = await db
+    .select({ authorId: comments.authorId })
+    .from(comments)
+    .where(and(eq(comments.workspaceId, ws.id), eq(comments.id, id)))
+    .limit(1);
+  if (!row) return;
+  if (row.authorId !== me.id && (await getMyRole(ws.id)) !== "admin") {
+    throw new Error("You can only delete your own comments.");
+  }
   await db
     .delete(comments)
     .where(and(eq(comments.workspaceId, ws.id), eq(comments.id, id)));
@@ -724,6 +737,24 @@ export async function updateIssue(
   if (patch.description !== undefined) {
     values.description = patch.description;
     await syncReferences(ws.id, "issue", id, patch.description);
+    // People newly tagged in the description hear about it once: the autosave
+    // runs on every pause, so only tags absent from the saved body count.
+    if (before) {
+      const already = new Set(extractUserMentions(before.description));
+      const fresh = extractUserMentions(patch.description).filter((u) => u !== me.id && !already.has(u));
+      if (fresh.length > 0) {
+        await subscribeMany(ws.id, fresh, "issue", id);
+        await notify({
+          workspaceId: ws.id,
+          actorId: me.id,
+          type: "mentioned",
+          target: { kind: "issue", id },
+          userIds: fresh,
+          title: `${me.name} mentioned you on ${before.title}`,
+          body: docToText(patch.description).slice(0, 140),
+        });
+      }
+    }
   }
   if (patch.status !== undefined && isStatus(patch.status)) values.status = patch.status;
   if (patch.priority !== undefined && isPriority(patch.priority))
@@ -1769,6 +1800,22 @@ export async function updateCycleCadence(projectId: string, cadence: CycleCadenc
     .where(and(eq(projects.workspaceId, ws.id), eq(projects.id, projectId)));
   invalidate(ws.id, "projects");
   return normalized;
+}
+
+/**
+ * Save a project's cycle schedule and, when it is on, create the cycles it calls
+ * for right away. Existing cycles are never changed or removed.
+ */
+export async function updateCycleSchedule(projectId: string, schedule: CycleSchedule) {
+  const ws = await getWorkspace();
+  const normalized = normalizeSchedule(schedule);
+  await db
+    .update(projects)
+    .set({ cycleSchedule: normalized })
+    .where(and(eq(projects.workspaceId, ws.id), eq(projects.id, projectId)));
+  const created = normalized.enabled ? await ensureScheduledCycles(ws.id, projectId, new Date()) : 0;
+  invalidate(ws.id, "projects", "cycles", "issues");
+  return { schedule: normalized, created };
 }
 
 /**

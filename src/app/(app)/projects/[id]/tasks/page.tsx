@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { IssuesView } from "@/components/issues-view";
 import { Restricted } from "@/components/restricted";
 import { canSeeConfidential } from "@/lib/departments";
-import { getIssues, getMyRole, getProject, getWorkspace } from "@/lib/data";
+import { getCurrentUser, getIssues, getMyRole, getProject, getWorkspace } from "@/lib/data";
 import { getTaskContext } from "@/lib/task-context";
 
 /**
@@ -20,11 +20,12 @@ export default async function ProjectTasksPage({
   const ws = await getWorkspace();
   // The gate below only decides what renders; the reads are cached and cheap,
   // so they go out together rather than one after another.
-  const [project, role, allIssues, ctx] = await Promise.all([
+  const [project, role, allIssues, ctx, me] = await Promise.all([
     getProject(ws.id, id),
     getMyRole(ws.id),
     getIssues(ws.id),
     getTaskContext(ws.id),
+    getCurrentUser(ws.id),
   ]);
   if (!project) notFound();
 
@@ -46,6 +47,7 @@ export default async function ProjectTasksPage({
       cycles={ctx.cycles}
       milestones={ctx.milestones}
       blockedIds={ctx.blockedIds}
+      currentUserId={me.id}
     />
   );
 }

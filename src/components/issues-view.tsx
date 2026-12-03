@@ -26,8 +26,6 @@ import { BulkActionBar, type BulkMenu, type BulkPatch } from "@/components/bulk-
 import { StatusIcon } from "@/components/glyphs";
 import { IssueBoard } from "@/components/issue-board";
 import { IssueCalendar } from "@/components/issue-calendar";
-import { IssuePeek } from "@/components/issue-peek";
-import { prefetchPeek } from "@/lib/peek-cache";
 import { assigneePatch, runLastUndo, trackSave } from "@/lib/use-issue-save";
 import { IssueRow } from "@/components/issue-row";
 import { IssueTimelineView } from "@/components/issue-timeline-view";
@@ -88,6 +86,7 @@ import { CYCLE_SCOPES, cyclesInScope, type CycleScope } from "@/lib/cycle-scope"
 const COLUMNS = [
   { id: "labels", label: "Labels" },
   { id: "estimate", label: "Points" },
+  { id: "cycle", label: "Cycle" },
   { id: "due", label: "Due date" },
   { id: "project", label: "Project" },
   { id: "assignees", label: "Assignees" },
@@ -103,6 +102,7 @@ import type {
   SavedViewConfig,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { QuickAdd } from "@/components/quick-add";
 
 type View = "list" | "board" | "timeline" | "calendar";
 
@@ -163,6 +163,7 @@ export function IssuesView({
   cycles = [],
   milestones = [],
   blockedIds = [],
+  currentUserId,
   defaultGroupBy = "status",
   embedded = false,
   cycleSwitcher = false,
@@ -189,6 +190,8 @@ export function IssuesView({
    * offers to filter on it.
    */
   blockedIds?: string[];
+  /** Signed-in user, for the "My open" quick filter. Omit and that tab is hidden. */
+  currentUserId?: string;
   /**
    * Opening grouping for surfaces where one dimension is the point — the
    * roadmap groups by milestone. A stored preference still wins: this is the
@@ -288,6 +291,54 @@ export function IssuesView({
     if (config.view === "list" || config.view === "board" || config.view === "timeline" || config.view === "calendar")
       setView(config.view);
   }
+
+  const OPEN_STATUSES = ["backlog", "todo", "in_progress", "in_review"];
+  const same = (a: Set<string>, b: string[]) => a.size === b.length && b.every((x) => a.has(x));
+  const noOther = (...except: string[]) =>
+    Object.entries({ fStatus, fPriority, fType, fAssignee, fLabel, fCycle, fMilestone, fBlocked })
+      .filter(([k]) => !except.includes(k))
+      .every(([, v]) => v.size === 0);
+  /** One-click filters over the same model the Filter menu edits. */
+  const QUICK: { id: string; label: string; active: boolean; apply: () => void }[] = [
+    {
+      id: "all",
+      label: "All",
+      active: noOther(),
+      apply: () => applyView({ ...currentConfig(), status: [], priority: [], type: [], assignee: [], label: [], cycle: [], milestone: [], blocked: [] }),
+    },
+    {
+      id: "open",
+      label: "Open",
+      active: same(fStatus, OPEN_STATUSES) && noOther("fStatus"),
+      apply: () => applyView({ ...currentConfig(), status: OPEN_STATUSES, priority: [], type: [], assignee: [], label: [], cycle: [], milestone: [], blocked: [] }),
+    },
+    ...(currentUserId
+      ? [
+          {
+            id: "mine",
+            label: "My open",
+            active: same(fStatus, OPEN_STATUSES) && same(fAssignee, [currentUserId]) && noOther("fStatus", "fAssignee"),
+            apply: () => applyView({ ...currentConfig(), status: OPEN_STATUSES, assignee: [currentUserId], priority: [], type: [], label: [], cycle: [], milestone: [], blocked: [] }),
+          },
+        ]
+      : []),
+    {
+      id: "unassigned",
+      label: "Unassigned",
+      active: same(fStatus, OPEN_STATUSES) && same(fAssignee, ["none"]) && noOther("fStatus", "fAssignee"),
+      apply: () => applyView({ ...currentConfig(), status: OPEN_STATUSES, assignee: ["none"], priority: [], type: [], label: [], cycle: [], milestone: [], blocked: [] }),
+    },
+    ...(blockedIds.length
+      ? [
+          {
+            id: "blocked",
+            label: "Blocked",
+            active: same(fStatus, OPEN_STATUSES) && same(fBlocked, ["blocked"]) && noOther("fStatus", "fBlocked"),
+            apply: () => applyView({ ...currentConfig(), status: OPEN_STATUSES, blocked: ["blocked"], priority: [], type: [], assignee: [], label: [], cycle: [], milestone: [] }),
+          },
+        ]
+      : []),
+  ];
 
   function saveView() {
     const name = window.prompt("Name this view");
@@ -713,7 +764,6 @@ export function IssuesView({
   // dialog is open, and a key straight after G is left to the app's "go to".
   const [focusId, setFocusId] = useState<string | null>(null);
   const [bulkMenu, setBulkMenu] = useState<BulkMenu | null>(null);
-  const [peekId, setPeekId] = useState<string | null>(null);
   const lastG = useRef(0);
   const focus = focusId && rowOrder.includes(focusId) ? focusId : null;
   useEffect(() => {
@@ -731,20 +781,8 @@ export function IssuesView({
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "Escape") {
-        if (peekId) setPeekId(null);
-        else if (selected.size > 0) clearSelection();
+        if (selected.size > 0) clearSelection();
         else setFocusId(null);
-        return;
-      }
-      // Space peeks at the focused task (or closes the peek).
-      if (e.key === " " && !e.shiftKey) {
-        if (peekId) {
-          e.preventDefault();
-          setPeekId(null);
-        } else if (focus) {
-          e.preventDefault();
-          setPeekId(focus);
-        }
         return;
       }
       // Shift+C is "move to cycle"; plain C stays the app's create-task key.
@@ -771,14 +809,8 @@ export function IssuesView({
         const i = focus ? rowOrder.indexOf(focus) : -1;
         const next = rowOrder[i < 0 ? (step > 0 ? 0 : rowOrder.length - 1) : Math.min(rowOrder.length - 1, Math.max(0, i + step))];
         setFocusId(next);
-        // Warm this task and the next one in the direction of travel, so the peek
-        // and the full page are already here when asked for.
-        prefetchPeek(next);
-        const ahead = rowOrder[rowOrder.indexOf(next) + step];
-        if (ahead) prefetchPeek(ahead);
+        // Warm the task page so Enter opens it at once.
         router.prefetch(`/issues/${next}`);
-        // An open peek follows the focus, as in Linear.
-        if (peekId) setPeekId(next);
         document.querySelector(`[data-select-id="${CSS.escape(next)}"]`)?.scrollIntoView({ block: "nearest" });
       };
       if (key === "j" || key === "ArrowDown") return move(1);
@@ -809,7 +841,7 @@ export function IssuesView({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, selected.size, rowOrder, focus, peekId, clearSelection, selectAll, toggleSelect, router]);
+  }, [view, selected.size, rowOrder, focus, clearSelection, selectAll, toggleSelect, router]);
 
   // Leaving the list for the board or timeline drops the selection: neither
   // shows it, and acting on rows you can't see is how things go wrong.
@@ -906,6 +938,24 @@ export function IssuesView({
           }
         />
       )}
+
+      {/* Quick filters: the common cuts in one click. */}
+      <div className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b px-3 sm:px-4" role="tablist" aria-label="Quick filters">
+        {QUICK.map((q) => (
+          <button
+            key={q.id}
+            role="tab"
+            aria-selected={q.active}
+            onClick={q.apply}
+            className={cn(
+              "h-6 shrink-0 rounded-md px-2 text-xs font-medium transition-colors",
+              q.active ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {q.label}
+          </button>
+        ))}
+      </div>
 
       {/* Toolbar: find, filter, then how to show it — one line at every width. */}
       <div className="flex h-11 shrink-0 items-center gap-1.5 border-b px-3 sm:px-4">
@@ -1190,7 +1240,9 @@ export function IssuesView({
                       focused={focus === issue.id}
                       hidden={hidden}
                       onPatch={patchIssue}
-                      onOpen={() => setPeekId(issue.id)}
+                      labels={labels}
+                      projects={projects}
+                      cycles={cycles}
                       onToggleSelect={() => toggleSelect(issue.id)}
                       onSelectPointerDown={(e) => selectPointerDown(issue.id, e)}
                       selecting={selected.size > 0}
@@ -1224,7 +1276,9 @@ export function IssuesView({
                           focused={focus === child.id}
                           hidden={hidden}
                           onPatch={patchIssue}
-                          onOpen={() => setPeekId(child.id)}
+                          labels={labels}
+                          projects={projects}
+                          cycles={cycles}
                           onToggleSelect={() => toggleSelect(child.id)}
                           onSelectPointerDown={(e) => selectPointerDown(child.id, e)}
                           selecting={selected.size > 0}
@@ -1238,6 +1292,16 @@ export function IssuesView({
                   </div>
                 );
               })}
+              {!foldedGroups.has(g.key) && (
+                <QuickAdd
+                  defaults={{
+                    projectId: defaultProjectId ?? (groupBy === "project" && g.key !== "none" ? g.key : null),
+                    ...(groupBy === "status" ? { status: g.key } : {}),
+                    ...(groupBy === "priority" ? { priority: g.key } : {}),
+                    ...(groupBy === "assignee" ? { assigneeId: g.key === "none" ? null : g.key } : {}),
+                  }}
+                />
+              )}
               {live && !foldedGroups.has(g.key) && g.rows.length > pages[gi] && (
                 <button
                   ref={revealWhenVisible}
@@ -1267,10 +1331,6 @@ export function IssuesView({
             persist={persist}
           />
         </div>
-      )}
-
-      {peekId && issues.find((i) => i.id === peekId) && (
-        <IssuePeek issue={issues.find((i) => i.id === peekId)!} now={now} onClose={() => setPeekId(null)} />
       )}
 
       {selected.size > 0 && (

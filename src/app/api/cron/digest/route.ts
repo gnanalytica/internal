@@ -7,7 +7,7 @@ import { notifications, users, workspaceMembers, workspaces } from "@/db/schema"
 import { buildDigest, digestSubject, digestText } from "@/lib/digest";
 import { appBaseUrl, isEmailConfigured, sendEmail } from "@/lib/email";
 import { wsTags } from "@/lib/cache-tags";
-import { autoRollOverEndedCycles } from "@/lib/cycle-rollover";
+import { autoCreateScheduledCycles, autoRollOverEndedCycles } from "@/lib/cycle-rollover";
 
 /**
  * Daily digest of everything a member missed.
@@ -45,6 +45,16 @@ export async function GET(req: Request) {
   // Cycles first: carrying unfinished work into the next cycle doesn't depend
   // on email being set up. It rides on this daily job rather than a cron of its
   // own; see autoRollOverEndedCycles. Never fails the digest.
+  // Scheduled cycles are created first, so a cycle that just ended rolls into
+  // one that already exists.
+  try {
+    const made = await autoCreateScheduledCycles(new Date());
+    for (const ws of new Set(made.map((r) => r.workspaceId))) {
+      for (const tag of wsTags(ws, "cycles", "issues")) revalidateTag(tag, { expire: 1 });
+    }
+  } catch (err) {
+    console.error("[cron] scheduled cycles failed", err);
+  }
   let rolled: Awaited<ReturnType<typeof autoRollOverEndedCycles>> = [];
   try {
     rolled = await autoRollOverEndedCycles(new Date());

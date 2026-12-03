@@ -6,11 +6,14 @@ import { useTransition } from "react";
 import { Plus, Timer } from "lucide-react";
 
 import { CadenceEditor } from "@/components/cadence-editor";
+import { CycleScheduleEditor } from "@/components/cycle-schedule-editor";
 import { CycleVelocity } from "@/components/cycle-velocity";
 import { Button } from "@/components/ui/button";
 import { createCycle } from "@/lib/actions";
 import { cycleSubtitle } from "@/lib/cycle-format";
+import { cycleHealth } from "@/lib/cycle-health";
 import type { CycleCadence } from "@/lib/cycle-cadence";
+import type { CycleSchedule } from "@/lib/cycle-schedule";
 import type { CycleWithCount } from "@/lib/types";
 import { cycleStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -46,6 +49,7 @@ export function CyclesView({
   cycles,
   projectId,
   cadence = null,
+  schedule = null,
   outstandingPoints = 0,
   nowISO,
   hideCreate = false,
@@ -55,6 +59,7 @@ export function CyclesView({
   projectId?: string;
   /** The project's standing ceremonies; editable only on a project surface. */
   cadence?: CycleCadence | null;
+  schedule?: CycleSchedule | null;
   /** Open points on this project, for the velocity projection. */
   outstandingPoints?: number;
   /** Server-rendered "now", so velocity doesn't shift between server and client. */
@@ -64,6 +69,21 @@ export function CyclesView({
 }) {
   const { newCycle, pending } = useNewCycle(projectId);
   const now = new Date();
+
+  // One project's cycles read as a single timeline; across projects they are
+  // easier to scan by what is running now, what is next, and what finished.
+  const groups: { title: string | null; cycles: CycleWithCount[] }[] = projectId
+    ? [{ title: null, cycles }]
+    : [
+        { title: "Active", cycles: cycles.filter((c) => cycleStatus(c, now) === "active") },
+        {
+          title: "Upcoming",
+          cycles: cycles
+            .filter((c) => cycleStatus(c, now) === "upcoming")
+            .sort((x, y) => new Date(x.startDate).getTime() - new Date(y.startDate).getTime()),
+        },
+        { title: "Completed", cycles: cycles.filter((c) => cycleStatus(c, now) === "completed") },
+      ].filter((g) => g.cycles.length > 0);
 
   const createButton = projectId ? (
     <Button size="sm" className="h-7 gap-1.5" onClick={newCycle} disabled={pending}>
@@ -83,6 +103,7 @@ export function CyclesView({
               nowISO={nowISO}
             />
           )}
+          {projectId && <CycleScheduleEditor projectId={projectId} schedule={schedule} />}
           {projectId && <CadenceEditor projectId={projectId} cadence={cadence} />}
           {cycles.length === 0 ? (
             <div className="flex flex-col items-center gap-3 py-20 text-center">
@@ -100,11 +121,22 @@ export function CyclesView({
               {createButton}
             </div>
           ) : (
-            <div className="space-y-2">
-              {cycles.map((c) => {
-                const status = cycleStatus(c, now);
-                const pct = c.issueCount ? Math.round((c.doneCount / c.issueCount) * 100) : 0;
-                return (
+            <div className="space-y-5">
+              {groups.map((g) => (
+                <section key={g.title ?? "all"}>
+                  {g.title && (
+                    <h2 className="mb-2 flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                      {g.title}
+                      <span className="tabular-nums">{g.cycles.length}</span>
+                    </h2>
+                  )}
+                  <div className="space-y-2">
+                    {g.cycles.map((c) => {
+                      const status = cycleStatus(c, now);
+                      const pct = c.issueCount ? Math.round((c.doneCount / c.issueCount) * 100) : 0;
+                      const health = status === "active" ? cycleHealth(c, now) : null;
+                      const rolled = c.carriedOut?.length ?? 0;
+                      return (
                   <Link
                     key={c.id}
                     href={`/cycles/${c.id}`}
@@ -136,7 +168,18 @@ export function CyclesView({
                       </div>
                       <div className="text-xs text-muted-foreground">
                         {cycleSubtitle(c, now)}
+                        {rolled > 0 && ` · ${rolled} rolled over`}
                       </div>
+                      {health?.warning && (
+                        <div
+                          className={cn(
+                            "mt-0.5 text-xs font-medium",
+                            health.state === "behind" ? "text-red-600" : "text-amber-600",
+                          )}
+                        >
+                          {health.warning}
+                        </div>
+                      )}
                     </div>
                     <div className="w-32 shrink-0">
                       <div className="mb-1 flex items-center justify-between text-[11px] text-muted-foreground">
@@ -145,16 +188,32 @@ export function CyclesView({
                         </span>
                         <span>{pct}%</span>
                       </div>
-                      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                      <div
+                        className="relative h-1.5 overflow-hidden rounded-full bg-muted"
+                        title={health ? `${Math.round(health.elapsed * 100)}% of the time has passed` : undefined}
+                      >
                         <div
-                          className="h-full rounded-full bg-brand transition-all"
+                          className={cn(
+                            "h-full rounded-full transition-all",
+                            health?.state === "behind" ? "bg-red-500" : health?.state === "at-risk" ? "bg-amber-500" : "bg-brand",
+                          )}
                           style={{ width: `${pct}%` }}
                         />
+                        {health && (
+                          // Where "on pace" would be: the bar should stay at or past this tick.
+                          <span
+                            className="absolute top-0 h-full w-px bg-foreground/50"
+                            style={{ left: `${Math.round(health.elapsed * 100)}%` }}
+                          />
+                        )}
                       </div>
                     </div>
                   </Link>
-                );
-              })}
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
             </div>
           )}
         </div>

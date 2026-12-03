@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { entityHref, extractReferences, isRefKind } from "@/lib/references";
+import { entityHref, extractReferences, extractUserMentions, isRefKind } from "@/lib/references";
 
 const doc = {
   type: "doc",
@@ -75,5 +75,23 @@ describe("isRefKind", () => {
     expect(isRefKind("issue")).toBe(true);
     expect(isRefKind("widget")).toBe(false);
     expect(isRefKind(3)).toBe(false);
+  });
+});
+
+describe("extractUserMentions", () => {
+  const mention = (id: string) => ({ type: "entityRef", attrs: { kind: "user", id, label: id } });
+  it("collects tagged people once each, nested or not", () => {
+    const d = {
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [mention("u1"), { type: "text", text: " and " }, mention("u2")] },
+        { type: "bulletList", content: [{ type: "listItem", content: [{ type: "paragraph", content: [mention("u1")] }] }] },
+      ],
+    };
+    expect(extractUserMentions(d).sort()).toEqual(["u1", "u2"]);
+  });
+  it("ignores issue references and empty docs", () => {
+    expect(extractUserMentions(doc)).toEqual([]);
+    expect(extractUserMentions(null)).toEqual([]);
   });
 });

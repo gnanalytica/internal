@@ -1,5 +1,5 @@
 import { IssuesView } from "@/components/issues-view";
-import { getIssues, getWorkspace } from "@/lib/data";
+import { getCurrentUser, getIssues, getWorkspace } from "@/lib/data";
 import { getTaskContext } from "@/lib/task-context";
 
 export default async function IssuesPage({
@@ -9,7 +9,11 @@ export default async function IssuesPage({
 }) {
   const { project: projectId } = await searchParams;
   const ws = await getWorkspace();
-  const [allIssues, ctx] = await Promise.all([getIssues(ws.id), getTaskContext(ws.id)]);
+  const [allIssues, ctx, me] = await Promise.all([
+    getIssues(ws.id),
+    getTaskContext(ws.id),
+    getCurrentUser(ws.id),
+  ]);
   const { projects } = ctx;
 
   const activeProject = projectId
@@ -31,6 +35,7 @@ export default async function IssuesPage({
       cycles={ctx.cycles}
       milestones={ctx.milestones}
       blockedIds={ctx.blockedIds}
+      currentUserId={me.id}
     />
   );
 }

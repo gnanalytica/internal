@@ -42,6 +42,7 @@ export default async function ProjectCyclesPage({
           cycles={cycles}
           projectId={id}
           cadence={project.cycleCadence}
+          schedule={project.cycleSchedule}
           outstandingPoints={outstandingPoints}
           nowISO={new Date().toISOString()}
         />
