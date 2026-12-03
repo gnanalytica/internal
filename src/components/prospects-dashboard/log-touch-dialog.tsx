@@ -31,6 +31,20 @@ const OUTCOMES_BY_CHANNEL: Record<Channel, Outcome[]> = {
   Other: ["Sent", "Replied", "Connected", "Not interested"],
 };
 
+/** Outcomes where nothing was said: the form drops to channel, outcome and follow-up. */
+const QUIET: readonly Outcome[] = ["No answer", "Busy — call back", "Sent", "Wrong number"];
+
+/** Chips plus a box for an answer that isn't on the list. */
+function FreeChips({ label, value, options, onChange }: { label: string; value: string; options: readonly string[]; onChange: (v: string) => void }) {
+  const custom = value !== "" && !options.includes(value);
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Chips label={label} value={options.includes(value) ? value : ""} options={options as readonly string[]} onChange={onChange} allowNone />
+      <Input aria-label={`${label}, other`} value={custom ? value : ""} onChange={(e) => onChange(e.target.value)} placeholder="Other — type your own" maxLength={200} className="h-8" />
+    </div>
+  );
+}
+
 const FOLLOW_UPS = [
   { label: "Tomorrow", days: 1 },
   { label: "In 3 days", days: 3 },
@@ -131,6 +145,7 @@ function LogForm({ target, today, title, onDone, onSaved }: { target: LogTarget;
   const [stageOverride, setStageOverride] = useState<number | null>(null);
   const [toProduct, setToProduct] = useState(false);
   const [theme, setTheme] = useState("");
+  const [showNote, setShowNote] = useState(false);
   const [pending, start] = useTransition();
   // Only read Product's themes once someone asks to send there.
   const fb = useProductFeedback({ enabled: toProduct });
@@ -144,9 +159,10 @@ function LogForm({ target, today, title, onDone, onSaved }: { target: LogTarget;
   const step = nextStep ?? defaultNextStep(outcome, target.nextStep);
   const tracksPitch = WRITABLE[target.kind].has("pitch_angle");
   const tracksPractice = target.kind === "valuer";
-  const learns = tracksPractice || tracksPitch;
+  const quiet = QUIET.includes(outcome);
+  const learns = (tracksPractice || tracksPitch) && !quiet;
   const quickLabel = FOLLOW_UPS.find((f) => addDays(today, f.days) === followDate)?.label ?? "";
-  const timed = TIMED.includes(channel);
+  const timed = TIMED.includes(channel) && !quiet;
   const summaryNeeded = needsSummary(outcome);
   const missingSummary = summaryNeeded && summary.trim() === "";
 
@@ -247,7 +263,12 @@ function LogForm({ target, today, title, onDone, onSaved }: { target: LogTarget;
               <Input id="log-min" inputMode="numeric" value={minutes} onChange={(e) => setMinutes(e.target.value.replace(/\D/g, ""))} placeholder="e.g. 12" className="h-8 w-24" />
             </Field>
           )}
-          <Field label="What they said" hint={summaryNeeded ? "required" : "optional"} htmlFor="log-sum">
+          {quiet && !showNote && summary.trim() === "" ? (
+            <button type="button" onClick={() => setShowNote(true)} className="self-start text-[13px] text-muted-foreground hover:text-foreground">
+              + Add a note
+            </button>
+          ) : (
+          <Field label={quiet ? "Note" : "What they said"} hint={summaryNeeded ? "required" : "optional"} htmlFor="log-sum">
             <Textarea
               id="log-sum"
               value={summary}
@@ -262,6 +283,7 @@ function LogForm({ target, today, title, onDone, onSaved }: { target: LogTarget;
             </label>
             {toProduct && (fb.ctx ? <ThemeField value={theme} onChange={setTheme} themes={fb.ctx.themes} /> : <p className="text-xs text-muted-foreground">Finding Product&apos;s themes…</p>)}
           </Field>
+          )}
         </Block>
 
         <Block n={2} title="What's next">
@@ -318,10 +340,10 @@ function LogForm({ target, today, title, onDone, onSaved }: { target: LogTarget;
               {tracksPitch && (
                 <>
                   <Field label="Main objection">
-                    <Chips label="Main objection" value={objection} options={OBJECTIONS} onChange={setObjection} allowNone />
+                    <FreeChips label="Main objection" value={objection} options={OBJECTIONS} onChange={setObjection} />
                   </Field>
                   <Field label="Pitch that landed">
-                    <Chips label="Pitch that landed" value={pitch} options={PITCH_ANGLES} onChange={setPitch} allowNone />
+                    <FreeChips label="Pitch that landed" value={pitch} options={PITCH_ANGLES} onChange={setPitch} />
                   </Field>
                 </>
               )}
