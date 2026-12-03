@@ -6,6 +6,7 @@ import { shortDate } from "@/lib/format";
 import { useTheme } from "@/theme";
 
 import type { CycleRow, CycleState } from "./api";
+import { cycleWarning } from "./cycle-health";
 import { ColorDot, ProgressBar } from "./components";
 
 const DAY = 86_400_000;
@@ -38,6 +39,7 @@ export function CycleStateBadge({ state }: { state: CycleState }) {
 export function CycleCard({ cycle, showProject }: { cycle: CycleRow; showProject?: boolean }) {
   const { c } = useTheme();
   const timing = cycleTiming(cycle);
+  const warning = cycleWarning(cycle);
   return (
     <Card onPress={() => router.push(`/cycles/${cycle.id}`)}>
       {showProject ? (
@@ -59,7 +61,12 @@ export function CycleCard({ cycle, showProject }: { cycle: CycleRow; showProject
         {cycleRange(cycle)}
         {timing ? ` · ${timing}` : ""}
       </Text>
-      <ProgressBar pct={cycle.progress.pct} color={cycle.state === "completed" ? c.success : undefined} />
+      {warning ? (
+        <Text variant="small" weight="600" style={{ color: warning.late ? c.destructive : c.mutedForeground }}>
+          {warning.text}
+        </Text>
+      ) : null}
+      <ProgressBar pct={cycle.progress.pct} color={cycle.state === "completed" ? c.success : warning?.late ? c.destructive : undefined} />
       <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
         <Text variant="small" tone="muted" mono>
           {cycle.doneCount}/{cycle.issueCount} tasks · {cycle.progress.pct}%

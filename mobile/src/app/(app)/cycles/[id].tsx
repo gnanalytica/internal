@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { router, Stack, useLocalSearchParams } from "expo-router";
-import { View } from "react-native";
+import { Alert, View } from "react-native";
 
-import { Card, ErrorView, Loading, Text } from "@/components/ui";
+import { Button, Card, ErrorView, Loading, Text } from "@/components/ui";
 import { IssueList } from "@/features/issues/issue-list";
-import { cycleQuery, type CycleDetail } from "@/features/projects/api";
+import { cycleQuery, rollOverCycle, type CycleDetail } from "@/features/projects/api";
 import { BurndownChart } from "@/features/projects/charts";
 import { ColorDot, ProgressBar, Stat } from "@/features/projects/components";
 import { cycleWarning } from "@/features/projects/cycle-health";
@@ -57,6 +57,24 @@ function CycleHeader({ cycle: c }: { cycle: CycleDetail }) {
         <Stat value={String(Math.max(0, open))} label="open tasks" />
       </View>
       <ProgressBar pct={c.progress.pct} />
+      {c.state === "active" && open > 0 ? (
+        <Button
+          title={`Move ${open} unfinished to next cycle`}
+          icon="arrow-right"
+          onPress={() =>
+            Alert.alert("Move unfinished tasks?", `${open} task${open === 1 ? "" : "s"} will move to the next cycle.`, [
+              { text: "Cancel", style: "cancel" },
+              {
+                text: "Move",
+                onPress: () =>
+                  rollOverCycle(c.id, c.projectId)
+                    .then((r) => router.replace(r.cycle ? `/cycles/${r.cycle.id}` : `/cycles/${c.id}`))
+                    .catch((e: Error) => Alert.alert("Couldn't move them", e.message)),
+              },
+            ])
+          }
+        />
+      ) : null}
       <Card>
         <Text weight="600">Burndown</Text>
         <BurndownChart points={c.burndown.points} totalPoints={c.burndown.totalPoints} endDate={c.endDate} />

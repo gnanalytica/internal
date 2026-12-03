@@ -13,7 +13,7 @@ import { IssueRow } from "./issue-row";
 const MAX_PAGES = 10;
 
 /** Issues grouped by status (the web's list view). */
-export function IssueList({ filters, header, emptyTitle = "No issues here", emptyBody, hideDone }: { filters: IssueFilters; header?: ReactElement; emptyTitle?: string; emptyBody?: string; hideDone?: boolean }) {
+export function IssueList({ filters, header, emptyTitle = "No issues here", emptyBody, hideDone, where }: { filters: IssueFilters; header?: ReactElement; emptyTitle?: string; emptyBody?: string; hideDone?: boolean; where?: (i: Issue) => boolean }) {
   const { c, space } = useTheme();
   const q = useInfiniteQuery(issuesQuery(filters));
   const pages = q.data?.pages.length ?? 0;
@@ -21,11 +21,12 @@ export function IssueList({ filters, header, emptyTitle = "No issues here", empt
     if (q.hasNextPage && !q.isFetchingNextPage && !q.isError && pages < MAX_PAGES) void q.fetchNextPage();
   }, [q, pages]);
   const sections = useMemo(() => {
-    const all: Issue[] = q.data?.pages.flatMap((p) => p.data) ?? [];
+    const loaded: Issue[] = q.data?.pages.flatMap((p) => p.data) ?? [];
+    const all = where ? loaded.filter(where) : loaded;
     return STATUSES.filter((s) => !(hideDone && (s.id === "done" || s.id === "canceled")))
       .map((s) => ({ key: s.id, title: s.label, data: all.filter((i) => i.status === s.id) }))
       .filter((s) => s.data.length > 0);
-  }, [q.data, hideDone]);
+  }, [q.data, hideDone, where]);
 
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorView error={q.error} onRetry={() => void q.refetch()} />;
