@@ -257,6 +257,27 @@
   }
 }
 
+/* A hover on anything clickable should answer at once. Zero specificity on
+   purpose: any element that styles its own hover or background (buttons, rows,
+   menu items) overrides this, so it only fills the gaps — bare links, plain
+   icon buttons, breadcrumbs, tabs — with a quiet tint of their own colour. */
+@layer base {
+  @media (hover: hover) and (pointer: fine) {
+    :where(a[href], button, [role="button"], [role="tab"], summary):where(
+        :not(:disabled):not([aria-disabled="true"]):not([aria-hidden="true"]):not(.no-hover-tint)
+      ):hover {
+      background-color: color-mix(in oklab, currentColor 9%, transparent);
+    }
+    :where(.prose, .ProseMirror) a[href]:hover {
+      background-color: transparent;
+    }
+  }
+  :where(a[href], button, [role="button"], [role="tab"], summary):focus-visible {
+    outline: 2px solid color-mix(in oklab, var(--brand) 65%, transparent);
+    outline-offset: 2px;
+  }
+}
+
 /* ---- Motion ---- */
 @layer base {
   input,
@@ -341,6 +362,11 @@
       border-color: color-mix(in oklch, var(--foreground) 16%, transparent);
       background-color: var(--surface);
     }
+  }
+
+  /* A card answers a click the instant it lands, without moving on hover. */
+  .hover-lift:active {
+    transform: scale(0.99);
   }
 
   /* Subtle press feedback for clickable rows/cards. */

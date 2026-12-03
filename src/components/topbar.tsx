@@ -28,7 +28,7 @@ export function Topbar({
             {c.href ? (
               <Link
                 href={c.href}
-                className="flex items-center gap-1.5 truncate text-muted-foreground hover:text-foreground"
+                className="-mx-1.5 flex items-center gap-1.5 truncate rounded-md px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 {c.icon}
                 {c.label}
