@@ -76,6 +76,7 @@ const NAV_GROUPS: {
       { label: "Roadmap", href: "/projects?tab=timeline", icon: <Map className={ic} /> },
       { label: "Weekly review", href: "/projects?tab=week", icon: <CalendarRange className={ic} /> },
       { label: "All tasks", href: "/issues", icon: <CircleDot className={ic} /> },
+      { label: "Cycles", href: "/cycles", icon: <Timer className={ic} /> },
       { label: "Team", href: "/org", icon: <Users className={ic} /> },
       { label: "Wiki", href: "/pages", icon: <BookText className={ic} /> },
     ],

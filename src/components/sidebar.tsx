@@ -3,30 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
-import {
-  Bell,
-  ChevronDown,
-  ChevronRight,
-  CircleDot,
-  CircleUser,
-  Folder,
-  House,
-  KeyRound,
-  LogOut,
-  MessageSquare,
-  PanelLeftClose,
-  PanelLeftOpen,
-  PenSquare,
-  Plus,
-  Search,
-  Settings,
-  Sparkles,
-  Star,
-  Table2,
-  Tag,
-  Trash2,
-  Users,
-} from "lucide-react";
+import { Bell, ChevronDown, ChevronRight, CircleDot, CircleUser, Folder, House, KeyRound, LogOut, MessageSquare, PanelLeftClose, PanelLeftOpen, PenSquare, Plus, Search, Settings, Sparkles, Star, Table2, Tag, Trash2, Users, Timer } from "lucide-react";
 
 import { UserAvatar } from "@/components/glyphs";
 import { GitHubIcon } from "@/components/auth/provider-icons";
@@ -195,6 +172,7 @@ export function Sidebar({
         <div className="my-1 h-px w-6 bg-border" />
         <RailLink href="/projects" active={pathname === "/projects"} label="Projects"><Folder className="size-4" /></RailLink>
         <RailLink href="/issues" active={pathname === "/issues"} label="All tasks"><CircleDot className="size-4" /></RailLink>
+        <RailLink href="/cycles" active={pathname.startsWith("/cycles")} label="Cycles"><Timer className="size-4" /></RailLink>
         <RailLink href="/org" active={pathname === "/org"} label="Team"><Users className="size-4" /></RailLink>
         <div className="my-1 h-px w-6 bg-border" />
         {products.map((p) => (
@@ -360,6 +338,7 @@ export function Sidebar({
         <Group title="Workspace">
           <NavItem href="/projects" active={pathname === "/projects"} icon={<Folder className="size-4" />} label="Projects" />
           <NavItem href="/issues" active={pathname === "/issues"} icon={<CircleDot className="size-4" />} label="All tasks" />
+          <NavItem href="/cycles" active={pathname.startsWith("/cycles")} icon={<Timer className="size-4" />} label="Cycles" />
           <NavItem href="/org" active={pathname === "/org"} icon={<Users className="size-4" />} label="Team" />
         </Group>
 

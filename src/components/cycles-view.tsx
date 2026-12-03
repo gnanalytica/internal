@@ -69,6 +69,21 @@ export function CyclesView({
   const { newCycle, pending } = useNewCycle(projectId);
   const now = new Date();
 
+  // One project's cycles read as a single timeline; across projects they are
+  // easier to scan by what is running now, what is next, and what finished.
+  const groups: { title: string | null; cycles: CycleWithCount[] }[] = projectId
+    ? [{ title: null, cycles }]
+    : [
+        { title: "Active", cycles: cycles.filter((c) => cycleStatus(c, now) === "active") },
+        {
+          title: "Upcoming",
+          cycles: cycles
+            .filter((c) => cycleStatus(c, now) === "upcoming")
+            .sort((x, y) => new Date(x.startDate).getTime() - new Date(y.startDate).getTime()),
+        },
+        { title: "Completed", cycles: cycles.filter((c) => cycleStatus(c, now) === "completed") },
+      ].filter((g) => g.cycles.length > 0);
+
   const createButton = projectId ? (
     <Button size="sm" className="h-7 gap-1.5" onClick={newCycle} disabled={pending}>
       <Plus className="size-4" /> New cycle
@@ -105,11 +120,20 @@ export function CyclesView({
               {createButton}
             </div>
           ) : (
-            <div className="space-y-2">
-              {cycles.map((c) => {
-                const status = cycleStatus(c, now);
-                const pct = c.issueCount ? Math.round((c.doneCount / c.issueCount) * 100) : 0;
-                return (
+            <div className="space-y-5">
+              {groups.map((g) => (
+                <section key={g.title ?? "all"}>
+                  {g.title && (
+                    <h2 className="mb-2 flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                      {g.title}
+                      <span className="tabular-nums">{g.cycles.length}</span>
+                    </h2>
+                  )}
+                  <div className="space-y-2">
+                    {g.cycles.map((c) => {
+                      const status = cycleStatus(c, now);
+                      const pct = c.issueCount ? Math.round((c.doneCount / c.issueCount) * 100) : 0;
+                      return (
                   <Link
                     key={c.id}
                     href={`/cycles/${c.id}`}
@@ -158,8 +182,11 @@ export function CyclesView({
                       </div>
                     </div>
                   </Link>
-                );
-              })}
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
             </div>
           )}
         </div>
