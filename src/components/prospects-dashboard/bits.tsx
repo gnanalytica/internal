@@ -1,5 +1,6 @@
 "use client";
 
+import { colorForName } from "@/lib/avatar-color";
 import { ChevronDown } from "lucide-react";
 import { useState } from "react";
 
@@ -230,7 +231,7 @@ export function initials(name: string): string {
 export function Owner({ name, className }: { name: string; className?: string }) {
   if (!name) return <span className={cn("text-[11px] text-muted-foreground", className)}>—</span>;
   return (
-    <span title={name} className={cn("inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-[9px] font-semibold text-foreground/80", className)}>
+    <span title={name} style={{ backgroundColor: colorForName(name) }} className={cn("inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold text-white select-none", className)}>
       {initials(name)}
     </span>
   );
