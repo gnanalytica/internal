@@ -40,7 +40,7 @@ export function CycleDetail({
   carriedOut: Carried & { cycle: string | null };
 }) {
   const router = useRouter();
-  const [, startTransition] = useTransition();
+  const [pending, startTransition] = useTransition();
   const [name, setName] = useState(cycle.name);
   const now = new Date();
 
@@ -186,6 +186,24 @@ export function CycleDetail({
               onClick={onRollOver}
             >
               <ArrowRightToLine className="size-3.5" /> Roll over
+            </Button>
+          </div>
+        )}
+
+        {/* Mid-cycle replanning: the same move, offered while the cycle is still running. */}
+        {status === "active" && unfinished > 0 && (
+          <div className="mt-3 flex max-w-md items-center gap-2 text-xs text-muted-foreground">
+            {unfinished} unfinished
+            <Button
+              size="sm"
+              variant="outline"
+              className="ml-auto h-6 gap-1.5 text-xs"
+              disabled={pending}
+              onClick={() => {
+                if (window.confirm(`Move ${unfinished} unfinished task${unfinished === 1 ? "" : "s"} to the next cycle?`)) onRollOver();
+              }}
+            >
+              <ArrowRightToLine className="size-3.5" /> Move to next cycle
             </Button>
           </div>
         )}
