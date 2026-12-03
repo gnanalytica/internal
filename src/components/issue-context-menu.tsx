@@ -16,14 +16,15 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { UserAvatar } from "@/components/glyphs";
+import { dayFromToday } from "@/components/pickers";
 import { PRIORITIES, STATUSES } from "@/lib/constants";
 import { issueIdentifier } from "@/lib/types";
-import { assigneePatch, useIssueSave, type IssuePatcher } from "@/lib/use-issue-save";
+import { assigneePatch, type IssuePatcher } from "@/lib/use-issue-save";
+import { useIssueEdits } from "@/lib/use-issue-edits";
 import {
   createIssue,
   deleteIssue,
   setIssueAssignees,
-  setIssueLabels,
   toggleFavorite,
   toggleSubscription,
   updateIssue,
@@ -31,14 +32,6 @@ import {
 import type { Cycle, IssueListItem, Label, Member, Project } from "@/lib/types";
 
 const ESTIMATES = [1, 2, 3, 5, 8, 13];
-
-/** Local calendar day, offset from today, as YYYY-MM-DD. */
-function dayFromToday(offset: number) {
-  const d = new Date();
-  d.setDate(d.getDate() + offset);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
 
 function branchName(issue: IssueListItem) {
   const slug = issue.title
@@ -84,7 +77,7 @@ export function IssueContextMenu({
   const router = useRouter();
   const [, startTransition] = useTransition();
 
-  const save = useIssueSave(issue, onPatch);
+  const { save, setDue, setEstimate, setLabels, setProject, setCycle } = useIssueEdits(issue, onPatch);
   const id = issueIdentifier(issue);
 
   const run = (fn: () => Promise<unknown>) =>
@@ -97,73 +90,10 @@ export function IssueContextMenu({
       router.refresh();
     });
 
-  const setDue = (day: string | null) =>
-    save(
-      { dueDate: day ? new Date(`${day}T00:00:00Z`) : null },
-      () => updateIssue(issue.id, { dueDate: day }),
-      {
-        label: `${id}: due date changed`,
-        run: () =>
-          updateIssue(issue.id, {
-            dueDate: issue.dueDate ? new Date(issue.dueDate).toISOString().slice(0, 10) : null,
-          }),
-      },
-    );
-
-  const setEstimate = (value: number | null) =>
-    save({ estimate: value }, () => updateIssue(issue.id, { estimate: value }), {
-      label: `${id}: estimate changed`,
-      run: () => updateIssue(issue.id, { estimate: issue.estimate }),
-    });
-
   const toggleLabel = (label: Label) => {
-    const has = issue.labels.some((l) => l.id === label.id);
-    const next = has ? issue.labels.filter((l) => l.id !== label.id) : [...issue.labels, label];
-    return save({ labels: next }, () => setIssueLabels(issue.id, next.map((l) => l.id)), {
-      label: `${id}: labels changed`,
-      run: () => setIssueLabels(issue.id, issue.labels.map((l) => l.id)),
-    });
+    const ids = issue.labels.map((l) => l.id);
+    return setLabels(ids.includes(label.id) ? ids.filter((x) => x !== label.id) : [...ids, label.id], labels ?? []);
   };
-
-  const setProject = (project: Project | null) =>
-    save(
-      {
-        project: project
-          ? { id: project.id, key: project.key, name: project.name, color: project.color }
-          : null,
-        projectId: project?.id ?? null,
-        cycle: null,
-        cycleId: null,
-      },
-      // A cycle belongs to one project, so moving the task drops it.
-      () => updateIssue(issue.id, { projectId: project?.id ?? null, cycleId: null }),
-      {
-        label: `${id}: project changed`,
-        run: () =>
-          updateIssue(issue.id, { projectId: issue.projectId ?? null, cycleId: issue.cycleId ?? null }),
-      },
-    );
-
-  const setCycle = (cycle: Cycle | null) =>
-    save(
-      {
-        cycle: cycle
-          ? {
-              id: cycle.id,
-              name: cycle.name,
-              number: cycle.number,
-              startDate: cycle.startDate,
-              endDate: cycle.endDate,
-            }
-          : null,
-        cycleId: cycle?.id ?? null,
-      },
-      () => updateIssue(issue.id, { cycleId: cycle?.id ?? null }),
-      {
-        label: `${id}: cycle changed`,
-        run: () => updateIssue(issue.id, { cycleId: issue.cycleId ?? null }),
-      },
-    );
 
   const issueCycles = (cycles ?? []).filter(
     (c) => issue.project && c.projectId === issue.project.id,
@@ -321,6 +251,11 @@ export function IssueContextMenu({
           <ContextMenuSub>
             <ContextMenuSubTrigger>Cycle</ContextMenuSubTrigger>
             <ContextMenuSubContent className="max-h-72">
+              {issue.cycle && (
+                <ContextMenuItem onClick={() => router.push(`/cycles/${issue.cycle!.id}`)}>
+                  Open cycle
+                </ContextMenuItem>
+              )}
               <ContextMenuItem onClick={() => setCycle(null)}>
                 No cycle
                 {!issue.cycle && <Check className="ml-auto" />}

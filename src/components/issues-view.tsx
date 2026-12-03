@@ -26,8 +26,6 @@ import { BulkActionBar, type BulkMenu, type BulkPatch } from "@/components/bulk-
 import { StatusIcon } from "@/components/glyphs";
 import { IssueBoard } from "@/components/issue-board";
 import { IssueCalendar } from "@/components/issue-calendar";
-import { IssuePeek } from "@/components/issue-peek";
-import { prefetchPeek } from "@/lib/peek-cache";
 import { assigneePatch, runLastUndo, trackSave } from "@/lib/use-issue-save";
 import { IssueRow } from "@/components/issue-row";
 import { IssueTimelineView } from "@/components/issue-timeline-view";
@@ -88,6 +86,7 @@ import { CYCLE_SCOPES, cyclesInScope, type CycleScope } from "@/lib/cycle-scope"
 const COLUMNS = [
   { id: "labels", label: "Labels" },
   { id: "estimate", label: "Points" },
+  { id: "cycle", label: "Cycle" },
   { id: "due", label: "Due date" },
   { id: "project", label: "Project" },
   { id: "assignees", label: "Assignees" },
@@ -713,7 +712,6 @@ export function IssuesView({
   // dialog is open, and a key straight after G is left to the app's "go to".
   const [focusId, setFocusId] = useState<string | null>(null);
   const [bulkMenu, setBulkMenu] = useState<BulkMenu | null>(null);
-  const [peekId, setPeekId] = useState<string | null>(null);
   const lastG = useRef(0);
   const focus = focusId && rowOrder.includes(focusId) ? focusId : null;
   useEffect(() => {
@@ -731,20 +729,8 @@ export function IssuesView({
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "Escape") {
-        if (peekId) setPeekId(null);
-        else if (selected.size > 0) clearSelection();
+        if (selected.size > 0) clearSelection();
         else setFocusId(null);
-        return;
-      }
-      // Space peeks at the focused task (or closes the peek).
-      if (e.key === " " && !e.shiftKey) {
-        if (peekId) {
-          e.preventDefault();
-          setPeekId(null);
-        } else if (focus) {
-          e.preventDefault();
-          setPeekId(focus);
-        }
         return;
       }
       // Shift+C is "move to cycle"; plain C stays the app's create-task key.
@@ -771,14 +757,8 @@ export function IssuesView({
         const i = focus ? rowOrder.indexOf(focus) : -1;
         const next = rowOrder[i < 0 ? (step > 0 ? 0 : rowOrder.length - 1) : Math.min(rowOrder.length - 1, Math.max(0, i + step))];
         setFocusId(next);
-        // Warm this task and the next one in the direction of travel, so the peek
-        // and the full page are already here when asked for.
-        prefetchPeek(next);
-        const ahead = rowOrder[rowOrder.indexOf(next) + step];
-        if (ahead) prefetchPeek(ahead);
+        // Warm the task page so Enter opens it at once.
         router.prefetch(`/issues/${next}`);
-        // An open peek follows the focus, as in Linear.
-        if (peekId) setPeekId(next);
         document.querySelector(`[data-select-id="${CSS.escape(next)}"]`)?.scrollIntoView({ block: "nearest" });
       };
       if (key === "j" || key === "ArrowDown") return move(1);
@@ -809,7 +789,7 @@ export function IssuesView({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, selected.size, rowOrder, focus, peekId, clearSelection, selectAll, toggleSelect, router]);
+  }, [view, selected.size, rowOrder, focus, clearSelection, selectAll, toggleSelect, router]);
 
   // Leaving the list for the board or timeline drops the selection: neither
   // shows it, and acting on rows you can't see is how things go wrong.
@@ -1193,7 +1173,6 @@ export function IssuesView({
                       labels={labels}
                       projects={projects}
                       cycles={cycles}
-                      onOpen={() => setPeekId(issue.id)}
                       onToggleSelect={() => toggleSelect(issue.id)}
                       onSelectPointerDown={(e) => selectPointerDown(issue.id, e)}
                       selecting={selected.size > 0}
@@ -1230,7 +1209,6 @@ export function IssuesView({
                           labels={labels}
                           projects={projects}
                           cycles={cycles}
-                          onOpen={() => setPeekId(child.id)}
                           onToggleSelect={() => toggleSelect(child.id)}
                           onSelectPointerDown={(e) => selectPointerDown(child.id, e)}
                           selecting={selected.size > 0}
@@ -1273,10 +1251,6 @@ export function IssuesView({
             persist={persist}
           />
         </div>
-      )}
-
-      {peekId && issues.find((i) => i.id === peekId) && (
-        <IssuePeek issue={issues.find((i) => i.id === peekId)!} now={now} onClose={() => setPeekId(null)} />
       )}
 
       {selected.size > 0 && (

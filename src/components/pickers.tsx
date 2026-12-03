@@ -1,7 +1,8 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Check, Plus, Target, Timer, User } from "lucide-react";
+import { ArrowUpRight, Check, Plus, Target, Timer, User } from "lucide-react";
 
 import {
   DropdownMenu,
@@ -355,22 +356,27 @@ export function ProjectPicker({
   value,
   onChange,
   compact,
+  trigger,
+  triggerClassName,
 }: {
   projects: Project[];
   value: string | null;
   onChange: (v: string | null) => void;
   compact?: boolean;
+  /** Replaces the default button face (used by inline edits in lists). */
+  trigger?: React.ReactNode;
+  triggerClassName?: string;
 }) {
   const p = projects.find((x) => x.id === value) ?? null;
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className={triggerCls} aria-label="Set project">
-        {p ? (
+      <DropdownMenuTrigger className={triggerClassName ?? triggerCls} aria-label="Set project">
+        {trigger ? trigger : p ? (
           <Dot color={p.color} />
         ) : (
           <span className="size-2.5 rounded-full border border-dashed border-muted-foreground/60" />
         )}
-        {!compact && <span>{p ? p.name : "No project"}</span>}
+        {!trigger && !compact && <span>{p ? p.name : "No project"}</span>}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-48">
         <DropdownMenuItem onClick={() => onChange(null)} className="gap-2">
@@ -529,10 +535,15 @@ export function LabelPicker({
   value,
   onChange,
   onCreate,
+  trigger,
+  triggerClassName,
 }: {
   labels: Label[];
   value: string[];
   onChange: (v: string[]) => void;
+  /** Replaces the default button face (used by inline edits in lists). */
+  trigger?: React.ReactNode;
+  triggerClassName?: string;
   /** When set, an unmatched query offers "+ Create '<q>'" that resolves to a label. */
   onCreate?: (name: string) => Promise<Label>;
 }) {
@@ -546,10 +557,12 @@ export function LabelPicker({
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className={triggerCls} aria-label="Set labels">
-        <span className="text-muted-foreground">
-          {value.length ? `${value.length} label${value.length > 1 ? "s" : ""}` : "Labels"}
-        </span>
+      <DropdownMenuTrigger className={triggerClassName ?? triggerCls} aria-label="Set labels">
+        {trigger ?? (
+          <span className="text-muted-foreground">
+            {value.length ? `${value.length} label${value.length > 1 ? "s" : ""}` : "Labels"}
+          </span>
+        )}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-52">
         <div className="px-1.5 pb-1">
@@ -599,21 +612,27 @@ export function CyclePicker({
   value,
   onChange,
   compact,
+  trigger,
+  triggerClassName,
 }: {
   cycles: Cycle[];
   value: string | null;
   onChange: (v: string | null) => void;
   compact?: boolean;
+  /** Replaces the default button face (used by inline edits in lists). */
+  trigger?: React.ReactNode;
+  triggerClassName?: string;
 }) {
+  const router = useRouter();
   const c = cycles.find((x) => x.id === value) ?? null;
   // One `now` for the whole menu, so every row's timing is measured against
   // the same instant.
   const now = new Date();
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className={triggerCls} aria-label="Set cycle">
-        <Timer className={cn("size-3.5", c ? "text-foreground" : "text-muted-foreground")} />
-        {!compact && (
+      <DropdownMenuTrigger className={triggerClassName ?? triggerCls} aria-label="Set cycle">
+        {trigger ?? <Timer className={cn("size-3.5", c ? "text-foreground" : "text-muted-foreground")} />}
+        {!trigger && !compact && (
           <span className="truncate">
             {c ? c.name : "No cycle"}
             {c && (
@@ -625,6 +644,12 @@ export function CyclePicker({
         )}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-72">
+        {value && (
+          <DropdownMenuItem onClick={() => router.push(`/cycles/${value}`)} className="gap-2">
+            <ArrowUpRight className="size-3.5 text-muted-foreground" />
+            <span className="flex-1">Open cycle</span>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onClick={() => onChange(null)} className="gap-2">
           <Timer className="size-3.5 text-muted-foreground" />
           <span className="flex-1">No cycle</span>
@@ -665,6 +690,112 @@ export function CyclePicker({
         {cycles.length === 0 && (
           <div className="px-2 py-1.5 text-xs text-muted-foreground">No cycles yet</div>
         )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** Local calendar day, offset from today, as YYYY-MM-DD. */
+export function dayFromToday(offset: number) {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** A task's due date: quick picks plus an exact date. `value` is YYYY-MM-DD or null. */
+export function DuePicker({
+  value,
+  onChange,
+  trigger,
+  triggerClassName,
+}: {
+  value: string | null;
+  onChange: (v: string | null) => void;
+  trigger: React.ReactNode;
+  triggerClassName?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const pick = (day: string | null) => {
+    setOpen(false);
+    if (day !== value) onChange(day);
+  };
+  const quick: [string, string][] = [
+    ["Today", dayFromToday(0)],
+    ["Tomorrow", dayFromToday(1)],
+    ["In a week", dayFromToday(7)],
+    ["In two weeks", dayFromToday(14)],
+  ];
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger className={triggerClassName ?? triggerCls} aria-label="Set due date">
+        {trigger}
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-48 p-1">
+        {quick.map(([label, day]) => (
+          <button
+            key={label}
+            onClick={() => pick(day)}
+            className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-ui hover:bg-accent"
+          >
+            {label}
+            {value === day && <Check className="ml-auto size-3.5 opacity-70" />}
+          </button>
+        ))}
+        <div className="px-2 py-1.5">
+          <input
+            type="date"
+            value={value ?? ""}
+            onChange={(e) => e.target.value && pick(e.target.value)}
+            aria-label="Pick a date"
+            className="h-8 w-full rounded-md border bg-background px-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-ring/40"
+          />
+        </div>
+        {value && (
+          <button
+            onClick={() => pick(null)}
+            className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-ui text-muted-foreground hover:bg-accent"
+          >
+            No due date
+          </button>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+const ESTIMATE_OPTIONS = [1, 2, 3, 5, 8, 13];
+
+/** A task's story-point estimate. */
+export function EstimatePicker({
+  value,
+  onChange,
+  trigger,
+  triggerClassName,
+}: {
+  value: number | null;
+  onChange: (v: number | null) => void;
+  trigger: React.ReactNode;
+  triggerClassName?: string;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger className={triggerClassName ?? triggerCls} aria-label="Set estimate">
+        {trigger}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-40">
+        <DropdownMenuItem onClick={() => onChange(null)} className="gap-2">
+          <span className="flex-1">No estimate</span>
+          {value == null && <Check className="size-3.5 opacity-70" />}
+        </DropdownMenuItem>
+        {ESTIMATE_OPTIONS.map((n) => (
+          <DropdownMenuItem key={n} onClick={() => onChange(n)} className="gap-2">
+            <span className="flex-1">
+              {n} {n === 1 ? "point" : "points"}
+            </span>
+            {value === n && <Check className="size-3.5 opacity-70" />}
+          </DropdownMenuItem>
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   );
