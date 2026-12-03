@@ -31,6 +31,12 @@ const OUTCOMES_BY_CHANNEL: Record<Channel, Outcome[]> = {
   Other: ["Sent", "Replied", "Connected", "Not interested"],
 };
 
+/** Quick-capture choices for a call; each saves as a labelled detail on the touch. */
+const ROLES = ["Owner", "Decision maker", "Influencer", "Staff"] as const;
+const INTEREST = ["Hot", "Warm", "Cold"] as const;
+const TIMELINE = ["This week", "This month", "This quarter", "Later", "No rush"] as const;
+const PAIN = ["Slow reports", "Rework & errors", "Bank formats", "Staff time", "Compliance"] as const;
+
 /** Outcomes where nothing was said: the form drops to channel, outcome and follow-up. */
 const QUIET: readonly Outcome[] = ["No answer", "Busy — call back", "Sent", "Wrong number"];
 
@@ -146,6 +152,13 @@ function LogForm({ target, today, title, onDone, onSaved }: { target: LogTarget;
   const [toProduct, setToProduct] = useState(false);
   const [theme, setTheme] = useState("");
   const [showNote, setShowNote] = useState(false);
+  const [who, setWho] = useState("");
+  const [role, setRole] = useState("");
+  const [interest, setInterest] = useState("");
+  const [timeline, setTimeline] = useState("");
+  const [budget, setBudget] = useState("");
+  const [team, setTeam] = useState("");
+  const [pain, setPain] = useState("");
   const [pending, start] = useTransition();
   // Only read Product's themes once someone asks to send there.
   const fb = useProductFeedback({ enabled: toProduct });
@@ -164,7 +177,15 @@ function LogForm({ target, today, title, onDone, onSaved }: { target: LogTarget;
   const quickLabel = FOLLOW_UPS.find((f) => addDays(today, f.days) === followDate)?.label ?? "";
   const timed = TIMED.includes(channel) && !quiet;
   const summaryNeeded = needsSummary(outcome);
-  const missingSummary = summaryNeeded && summary.trim() === "";
+  const details = [
+    who.trim() ? { label: "Spoke to", value: role ? `${who.trim()} (${role.toLowerCase()})` : who.trim() } : role ? { label: "Role", value: role } : null,
+    interest ? { label: "Interest", value: interest } : null,
+    timeline ? { label: "Timeline", value: timeline } : null,
+    budget.trim() ? { label: "Budget", value: budget.trim() } : null,
+    team ? { label: "Team size", value: team } : null,
+    pain ? { label: "Pain", value: pain } : null,
+  ].filter((d): d is { label: string; value: string } => d !== null);
+  const missingSummary = summaryNeeded && summary.trim() === "" && details.length === 0;
 
   const submit = () =>
     start(async () => {
@@ -177,6 +198,7 @@ function LogForm({ target, today, title, onDone, onSaved }: { target: LogTarget;
         outcome,
         durationMin: timed && minutes ? Number(minutes) : null,
         summary: summary.trim(),
+        details: quiet ? [] : details,
         statusAfter: STAGES[stage],
         nextStep: followDate ? step || null : null,
         nextStepDate: followDate,
@@ -268,7 +290,7 @@ function LogForm({ target, today, title, onDone, onSaved }: { target: LogTarget;
               + Add a note
             </button>
           ) : (
-          <Field label={quiet ? "Note" : "What they said"} hint={summaryNeeded ? "required" : "optional"} htmlFor="log-sum">
+          <Field label={quiet ? "Note" : "What they said"} hint={summaryNeeded ? "a note or a detail is required" : "optional"} htmlFor="log-sum">
             <Textarea
               id="log-sum"
               value={summary}
@@ -323,8 +345,35 @@ function LogForm({ target, today, title, onDone, onSaved }: { target: LogTarget;
           </Field>
         </Block>
 
+        {!quiet && (
+          <Block n={3} title="Call details" className="border-t pt-5 md:col-span-2">
+            <p className="-mt-2 text-xs text-muted-foreground">Tap what came up. Optional, and each one goes into the record and the Slack post.</p>
+            <div className="grid gap-x-8 gap-y-4 md:grid-cols-2">
+              <Field label="Who you spoke to" htmlFor="log-who">
+                <Input id="log-who" value={who} onChange={(e) => setWho(e.target.value)} placeholder="Name" maxLength={80} className="h-8" />
+                <Chips label="Role" value={role} options={ROLES} onChange={setRole} allowNone />
+              </Field>
+              <Field label="How interested">
+                <Chips label="How interested" value={interest} options={INTEREST} onChange={setInterest} allowNone />
+              </Field>
+              <Field label="When could they start">
+                <Chips label="When could they start" value={timeline} options={TIMELINE} onChange={setTimeline} allowNone />
+              </Field>
+              <Field label="Budget or price talked about" hint="optional" htmlFor="log-budget">
+                <Input id="log-budget" value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="e.g. ₹5k a month" maxLength={80} className="h-8" />
+              </Field>
+              <Field label="Team size" htmlFor="log-team">
+                <Input id="log-team" inputMode="numeric" value={team} onChange={(e) => setTeam(e.target.value.replace(/\D/g, ""))} placeholder="e.g. 6" className="h-8 w-24" />
+              </Field>
+              <Field label="Biggest pain">
+                <FreeChips label="Biggest pain" value={pain} options={PAIN} onChange={setPain} />
+              </Field>
+            </div>
+          </Block>
+        )}
+
         {learns && (
-          <Block n={3} title="What you learned" className="border-t pt-5 md:col-span-2">
+          <Block n={4} title="What you learned" className="border-t pt-5 md:col-span-2">
             <p className="-mt-2 text-xs text-muted-foreground">Fill only what came up. Each one saves to the record and fills a gap the stage asks for.</p>
             <div className="grid gap-x-8 gap-y-4 md:grid-cols-2">
               {tracksPractice && (
@@ -366,7 +415,7 @@ function LogForm({ target, today, title, onDone, onSaved }: { target: LogTarget;
           <Button type="button" variant="outline" onClick={onDone} disabled={pending}>
             Cancel
           </Button>
-          <Button type="submit" disabled={pending || missingSummary} title={missingSummary ? "Write what they said first" : undefined}>
+          <Button type="submit" disabled={pending || missingSummary} title={missingSummary ? "Add a note or a detail first" : undefined}>
             {pending ? "Saving…" : "Save"}
           </Button>
         </div>

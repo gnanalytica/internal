@@ -32,6 +32,11 @@ export const touchSchema = z.object({
   statusAfter: z.enum(STAGES),
   nextStep: z.string().max(500).nullable(),
   nextStepDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+  /** Quick-capture facts from the call ("Spoke to", "Interest"…); blanks are dropped. */
+  details: z
+    .array(z.object({ label: z.string().trim().min(1).max(40), value: z.string().trim().min(1).max(200) }))
+    .max(12)
+    .default([]),
   fields: z
     .object({
       current_software: z.string().max(200).optional(),
@@ -41,8 +46,8 @@ export const touchSchema = z.object({
       referred_by: z.string().max(200).optional(),
     })
     .default({}),
-}).refine((t) => !needsSummary(t.outcome) || t.summary.trim() !== "", {
-  message: "Write what they said — it's needed when you spoke or they replied.",
+}).refine((t) => !needsSummary(t.outcome) || t.summary.trim() !== "" || t.details.length > 0, {
+  message: "Add a note or a detail — it's needed when you spoke or they replied.",
   path: ["summary"],
 });
 
@@ -64,6 +69,17 @@ export const firstName = (name: string): string => name.trim().split(/\s+/)[0] ?
  * anything learnt on the call (only where the tab has that column), and a
  * dated line for the top of notes.
  */
+/**
+ * What is written to the sheet for the call: the note, then the quick details
+ * on the same line ("Spoke to: Dr Rao · Interest: Hot"), so they read in
+ * Activity and in the record's notes without a column of their own.
+ */
+export function storedSummary(t: Pick<Touch, "summary" | "details">): string {
+  const said = t.summary.trim();
+  const facts = t.details.map((d) => `${d.label}: ${d.value}`).join(" · ");
+  return [said, facts].filter(Boolean).join(said && facts ? " — " : "");
+}
+
 export function touchPatch(t: Touch, by: string, today: string): CellPatch {
   const patch: CellPatch = { status: t.statusAfter, last_contacted: today };
   if (t.nextStepDate !== null) patch.next_step_date = t.nextStepDate;
@@ -72,7 +88,8 @@ export function touchPatch(t: Touch, by: string, today: string): CellPatch {
     if (value !== undefined && value !== "" && WRITABLE[t.kind].has(col)) patch[col] = value;
   }
   const minutes = t.durationMin ? ` (${t.durationMin} min)` : "";
-  patch.prependNote = `${displayDate(today)} — ${t.channel}${minutes}: ${t.outcome}${t.summary ? `. ${t.summary}` : ""} — ${firstName(by)}`;
+  const said = storedSummary(t);
+  patch.prependNote = `${displayDate(today)} — ${t.channel}${minutes}: ${t.outcome}${said ? `. ${said}` : ""} — ${firstName(by)}`;
   return patch;
 }
 
@@ -90,6 +107,8 @@ export function touchNote(t: Touch): ProspectTouchNote {
   const learnt = (Object.keys(LEARNT_LABEL) as (keyof Touch["fields"])[])
     .filter((col) => WRITABLE[t.kind].has(col) && t.fields[col] !== undefined && String(t.fields[col]).trim() !== "")
     .map((col) => ({ label: LEARNT_LABEL[col], value: String(t.fields[col]).trim() }));
+  // The call's quick details lead: who, how keen, when — before the pitch bookkeeping.
+  learnt.unshift(...t.details.map((d) => ({ label: d.label, value: d.value })));
   return {
     channel: t.channel,
     outcome: t.outcome,

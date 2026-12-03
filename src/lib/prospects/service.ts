@@ -7,7 +7,7 @@ import { loadWorkbook } from "./read";
 import { relatedRecords, type Related } from "./related";
 import { PROSPECT_KINDS, RECORD_TYPE, WRITABLE, type ProspectKind } from "./schema";
 import { todayIST } from "./stats";
-import { firstName, idSchema, kindSchema, nowIST, patchSchema, touchNote, touchPatch, touchSchema, type TouchInput } from "./touch";
+import { firstName, idSchema, kindSchema, nowIST, patchSchema, storedSummary, touchNote, touchPatch, touchSchema, type TouchInput } from "./touch";
 import { duplicateMessage, findDuplicates, newLeadSchema, type DuplicateMatch, type NewLeadInput } from "./linkedin";
 import { appendActivity, appendLinkedInLead, writeRecord, writeRecords } from "./write";
 import { getMembers } from "@/lib/data";
@@ -224,7 +224,7 @@ export async function logProspectTouch(input: TouchInput, by: string, invalidate
       outcome: t.outcome,
       durationMin: t.durationMin,
       statusAfter: t.statusAfter,
-      summary: t.summary,
+      summary: storedSummary(t),
     });
     invalidate();
     return { ok: true, written: [...written, `Activity ${activityId}`], activityId, message: `Saved to the sheet: ${written.join(", ")} · Activity ${activityId}.` };
