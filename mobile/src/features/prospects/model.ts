@@ -353,8 +353,16 @@ export type TouchBody = {
   statusAfter: Stage;
   nextStep: string | null;
   nextStepDate: string | null;
+  /** Labelled facts from the call, saved with the note and sent to Slack. */
+  details?: { label: string; value: string }[];
   fields?: { current_software?: string; lb_cases_per_month?: number; objections?: string; pitch_angle?: string; referred_by?: string };
 };
+
+/** Tap-to-fill call details, the same choices as the web's Log a touch. */
+export const CALL_ROLES = ["Owner", "Decision maker", "Influencer", "Staff"] as const;
+export const CALL_INTEREST = ["Hot", "Warm", "Cold"] as const;
+export const CALL_TIMELINE = ["This week", "This month", "This quarter", "Later", "No rush"] as const;
+export const CALL_PAIN = ["Slow reports", "Rework & errors", "Bank formats", "Staff time", "Compliance"] as const;
 
 // ---- Today -----------------------------------------------------------------------
 

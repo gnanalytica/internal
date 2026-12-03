@@ -26,7 +26,7 @@ export type LogOpts = { channel?: Channel; outcome?: Outcome };
 const DETAIL_TIMEOUT_MS = 25_000;
 
 /** One record, its Activity and related rows, or why it couldn't be read. Not found is `null`. */
-async function fetchDetail(sel: Selection, signal: AbortSignal): Promise<Detail | null> {
+export async function fetchDetail(sel: Selection, signal: AbortSignal): Promise<Detail | null> {
   // No `cache: "no-store"` here: it sends `Cache-Control: no-cache`, which makes Next skip the cached workbook and re-read
   // the whole sheet (~2 s instead of ~0.3 s). The response itself is `no-store`, so the browser never keeps a stale copy.
   const res = await fetch(`/api/prospects/${sel.kind}/${encodeURIComponent(sel.id)}`, { signal });

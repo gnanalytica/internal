@@ -10,6 +10,10 @@ import { logTouch } from "./api";
 import { Chips, fail, notify } from "./bits";
 import {
   addDays,
+  CALL_INTEREST,
+  CALL_PAIN,
+  CALL_ROLES,
+  CALL_TIMELINE,
   CHANNELS,
   defaultNextStep,
   defaultStage,
@@ -89,6 +93,13 @@ function LogForm({ target, today, initialChannel, initialOutcome, onClose, onSav
   const [objection, setObjection] = useState("");
   const [pitch, setPitch] = useState("");
   const [stageOverride, setStageOverride] = useState<number | null>(null);
+  const [who, setWho] = useState("");
+  const [role, setRole] = useState("");
+  const [interest, setInterest] = useState("");
+  const [timeline, setTimeline] = useState("");
+  const [budget, setBudget] = useState("");
+  const [team, setTeam] = useState("");
+  const [pain, setPain] = useState("");
   const [saving, setSaving] = useState(false);
 
   const setChannel = (ch: Channel) => {
@@ -120,7 +131,16 @@ function LogForm({ target, today, initialChannel, initialOutcome, onClose, onSav
   };
   const missing = target.known ? missingRequired(target.kind, values, target.stage, stage) : [];
   const summaryNeeded = needsSummary(outcome);
-  const blocked = (summaryNeeded && !summary.trim()) || missing.length > 0;
+  const details = [
+    who.trim() ? { label: "Spoke to", value: role ? `${who.trim()} (${role.toLowerCase()})` : who.trim() } : role ? { label: "Role", value: role } : null,
+    interest ? { label: "Interest", value: interest } : null,
+    timeline ? { label: "Timeline", value: timeline } : null,
+    budget.trim() ? { label: "Budget", value: budget.trim() } : null,
+    team ? { label: "Team size", value: team } : null,
+    pain.trim() ? { label: "Pain", value: pain.trim() } : null,
+  ].filter((d): d is { label: string; value: string } => d !== null);
+  // A note or any detail is enough when they spoke or replied.
+  const blocked = (summaryNeeded && !summary.trim() && details.length === 0) || missing.length > 0;
   const showMore = more || missing.some((f) => f !== "next_step");
   const learned = [tracksPractice ? "software, cases a month" : "", tracksPitch ? "objection, pitch" : "", "minutes, stage"].filter(Boolean).join(", ");
 
@@ -134,6 +154,7 @@ function LogForm({ target, today, initialChannel, initialOutcome, onClose, onSav
         outcome,
         durationMin: minutes ? Number(minutes) : null,
         summary: summary.trim(),
+        details: summaryNeeded ? details : [],
         statusAfter: STAGES[stage],
         nextStep: step || null,
         nextStepDate: followDate,
@@ -173,9 +194,41 @@ function LogForm({ target, today, initialChannel, initialOutcome, onClose, onSav
         <Field label="What happened">
           <Chips options={OUTCOMES_BY_CHANNEL[channel]} value={outcome} required onChange={(v) => v && setOutcome(v)} />
         </Field>
-        <Field label="What they said" required={summaryNeeded}>
+        <Field label="What they said" required={summaryNeeded && details.length === 0}>
           <Input value={summary} onChangeText={setSummary} placeholder="e.g. Works with 4 banks; the SBI format takes longest. Wants to see it on a live case." multiline style={{ minHeight: 80 }} />
         </Field>
+        {summaryNeeded ? (
+        <View style={{ gap: space.lg, padding: space.md, borderRadius: radius.md, backgroundColor: c.muted }}>
+          <Text variant="small" weight="600">
+            Call details{" "}
+            <Text variant="small" tone="muted">
+              · tap what came up, all optional
+            </Text>
+          </Text>
+          <Field label="Who you spoke to">
+            <Input value={who} onChangeText={setWho} placeholder="Name" autoCapitalize="words" />
+            <Chips options={CALL_ROLES} value={role as (typeof CALL_ROLES)[number] | ""} onChange={setRole} />
+          </Field>
+          <Field label="How interested">
+            <Chips options={CALL_INTEREST} value={interest as (typeof CALL_INTEREST)[number] | ""} onChange={setInterest} />
+          </Field>
+          <Field label="When could they start">
+            <Chips options={CALL_TIMELINE} value={timeline as (typeof CALL_TIMELINE)[number] | ""} onChange={setTimeline} />
+          </Field>
+          <Field label="Budget or price talked about">
+            <Input value={budget} onChangeText={setBudget} placeholder="e.g. ₹5k a month" />
+          </Field>
+          <Field label="Team size">
+            <View style={{ width: 150 }}>
+              <Input value={team} onChangeText={(v) => setTeam(v.replace(/\D/g, "").slice(0, 4))} placeholder="e.g. 6" keyboardType="number-pad" />
+            </View>
+          </Field>
+          <Field label="Biggest pain">
+            <Chips options={CALL_PAIN} value={pain as (typeof CALL_PAIN)[number] | ""} onChange={setPain} />
+            <Input value={pain} onChangeText={setPain} placeholder="Other — type your own" />
+          </Field>
+        </View>
+        ) : null}
         <Field label="Follow up">
           <Chips options={followOptions} value={followValue} required onChange={(v) => v && onFollow(v)} />
           {followDate ? (
@@ -254,7 +307,7 @@ function LogForm({ target, today, initialChannel, initialOutcome, onClose, onSav
           </Text>
         ) : summaryNeeded && !summary.trim() ? (
           <Text variant="caption" tone="muted">
-            Write what they said to save.
+            Write what they said, or tap a call detail, to save.
           </Text>
         ) : null}
         <Button title={saving ? "Saving…" : "Save"} variant="brand" loading={saving} disabled={blocked || saving} onPress={() => void save()} />

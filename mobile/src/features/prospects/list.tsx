@@ -1,19 +1,24 @@
 import { useQuery } from "@tanstack/react-query";
-import { memo, useCallback, useDeferredValue, useMemo, useState } from "react";
+import { memo, useCallback, useDeferredValue, useMemo, useRef, useState } from "react";
 import { FlatList, Pressable, View } from "react-native";
 
-import { Button, Divider, Empty, ErrorView, Icon, Loading, Picker, SearchBar, Text } from "@/components/ui";
+import { Button, Divider, Empty, ErrorView, Icon, Loading, Picker, SearchBar, Text, type IconName } from "@/components/ui";
+import { queryClient } from "@/lib/query";
 import { useTheme } from "@/theme";
 
-import { assignToMe, rowsQuery, type Scope } from "./api";
+import { assignToMe, detailQuery, rowsQuery, type Scope } from "./api";
 import { BandBadge, ChipRow, DueChip, fail, FilterButton, notify, StagePill, Warnings } from "./bits";
-import { applyFilters, BANDS, byScore, FACT_COUNT, NO_FILTERS, SAVED_VIEWS, STAGES, UNSCORED_KINDS, type Filters, type ProspectKind, type ProspectRow } from "./model";
+import { LogTouchModal, type LogTarget } from "./log-touch";
+import { applyFilters, BANDS, byScore, FACT_COUNT, mailtoHref, NO_FILTERS, requiredValues, SAVED_VIEWS, STAGES, telHref, UNSCORED_KINDS, whatsappHref, type Channel, type Filters, type Outcome, type ProspectKind, type ProspectRow } from "./model";
 import { openRecord } from "./my-work";
+import { useReach } from "./reach";
 
-const ROW_HEIGHT = 76;
+const ROW_HEIGHT = 112;
 const MAX_SELECTED = 50;
 
 type Sheet = "owner" | "band" | "stage" | null;
+type Act = "call" | "whatsapp" | "email" | "log";
+type LogState = { target: LogTarget; channel?: Channel; outcome?: Outcome };
 
 /**
  * The web's List tab: saved views, search, owner/band/status filters, and
@@ -30,6 +35,12 @@ export function ListView({ kind, scope, header, initialView, initialStage }: { k
   const [sheet, setSheet] = useState<Sheet>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [assigning, setAssigning] = useState(false);
+  const [log, setLog] = useState<LogState | null>(null);
+  const lastReached = useRef<LogTarget | null>(null);
+  // Back from a call or WhatsApp: ask how it went while it's fresh.
+  const reach = useReach((channel) => {
+    if (lastReached.current) setLog({ target: lastReached.current, channel });
+  });
 
   const rows = useMemo(() => q.data?.data ?? [], [q.data]);
   const me = q.data?.me ?? "";
@@ -55,6 +66,24 @@ export function ListView({ kind, scope, header, initialView, initialStage }: { k
     });
   }, []);
   const onPress = useCallback((r: ProspectRow) => (selecting ? toggle(r.id) : openRecord(r.kind, r.id)), [selecting, toggle]);
+
+  const act = useCallback(
+    async (r: ProspectRow, a: Act) => {
+      const target: LogTarget = { kind: r.kind, id: r.id, name: r.name, stage: r.stage, nextStep: r.nextStep, known: requiredValues({ cases: r.cases, software: r.software, pitchAngle: r.pitchAngle, nextStep: r.nextStep }) };
+      if (a === "log") return setLog({ target });
+      try {
+        // The row carries only whether there is a number; the record has the number and the drafted message.
+        const { record } = await queryClient.fetchQuery(detailQuery(r.kind, r.id));
+        lastReached.current = target;
+        if (a === "call") await reach(telHref(record.phone), "Call");
+        else if (a === "whatsapp") await reach(whatsappHref(record.phone, record.drafts.whatsapp), "WhatsApp");
+        else await reach(mailtoHref(record.email, record.drafts.email), null);
+      } catch (e) {
+        fail("Couldn't open that", e);
+      }
+    },
+    [reach],
+  );
 
   const take = async () => {
     setAssigning(true);
@@ -142,7 +171,7 @@ export function ListView({ kind, scope, header, initialView, initialStage }: { k
         removeClippedSubviews
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        renderItem={({ item }) => <ListRow r={item} today={today} scored={scored} checked={selected.has(item.id)} selecting={selecting} onPress={onPress} onLongPress={toggle} />}
+        renderItem={({ item }) => <ListRow r={item} today={today} scored={scored} checked={selected.has(item.id)} selecting={selecting} onPress={onPress} onLongPress={toggle} onAct={act} />}
       />
       {selecting ? (
         <View style={{ position: "absolute", left: space.lg, right: space.lg, bottom: space.lg, flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.sm, paddingLeft: space.md, borderRadius: 12, backgroundColor: c.foreground, elevation: 6 }}>
@@ -153,6 +182,7 @@ export function ListView({ kind, scope, header, initialView, initialStage }: { k
           <Button size="sm" title="Assign to me" variant="brand" loading={assigning} onPress={() => void take()} />
         </View>
       ) : null}
+      <LogTouchModal target={log?.target ?? null} channel={log?.channel} outcome={log?.outcome} today={today} onClose={() => setLog(null)} onSaved={() => void q.refetch()} />
       <Picker
         visible={sheet === "owner"}
         onClose={() => setSheet(null)}
@@ -181,7 +211,7 @@ export function ListView({ kind, scope, header, initialView, initialStage }: { k
   );
 }
 
-const ListRow = memo(function ListRow({ r, today, scored, checked, selecting, onPress, onLongPress }: { r: ProspectRow; today: string; scored: boolean; checked: boolean; selecting: boolean; onPress: (r: ProspectRow) => void; onLongPress: (id: string) => void }) {
+const ListRow = memo(function ListRow({ r, today, scored, checked, selecting, onPress, onLongPress, onAct }: { r: ProspectRow; today: string; scored: boolean; checked: boolean; selecting: boolean; onPress: (r: ProspectRow) => void; onLongPress: (id: string) => void; onAct: (r: ProspectRow, a: Act) => void }) {
   const { c, space } = useTheme();
   return (
     <View style={{ height: ROW_HEIGHT }}>
@@ -213,6 +243,14 @@ const ListRow = memo(function ListRow({ r, today, scored, checked, selecting, on
               {!r.hasPhone ? " · no phone" : ""}
             </Text>
           </View>
+          {selecting ? null : (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4 }}>
+              <ActionButton icon="phone" label={`Call ${r.name}`} disabled={!r.hasPhone || r.doNotContact} onPress={() => onAct(r, "call")} />
+              <ActionButton icon="message-circle" label={`WhatsApp ${r.name}`} disabled={!r.hasPhone || r.doNotContact} onPress={() => onAct(r, "whatsapp")} />
+              <ActionButton icon="mail" label={`Email ${r.name}`} disabled={!r.hasEmail || r.doNotContact} onPress={() => onAct(r, "email")} />
+              <ActionButton icon="edit-3" label={`Log a touch for ${r.name}`} onPress={() => onAct(r, "log")} />
+            </View>
+          )}
         </View>
         <View style={{ alignItems: "flex-end", gap: 4, maxWidth: 120 }}>
           {r.nextStepDate ? <DueChip date={r.nextStepDate} today={today} /> : null}
@@ -225,3 +263,20 @@ const ListRow = memo(function ListRow({ r, today, scored, checked, selecting, on
     </View>
   );
 });
+
+/** A round icon button on a row: reach out, or log a touch, without opening the record. */
+function ActionButton({ icon, label, disabled, onPress }: { icon: IconName; label: string; disabled?: boolean; onPress: () => void }) {
+  const { c } = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      disabled={disabled}
+      onPress={onPress}
+      hitSlop={4}
+      style={({ pressed }) => ({ width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: c.border, backgroundColor: pressed ? c.muted : c.card, opacity: disabled ? 0.35 : 1 })}
+    >
+      <Icon name={icon} size={16} color={c.foreground} />
+    </Pressable>
+  );
+}

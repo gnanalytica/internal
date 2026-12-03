@@ -469,7 +469,7 @@ export function ProspectsWorkspace({ data, deals, customers }: { data: Workspace
             setLayout={setLayout}
             onStartCalls={() => setTab("today")}
             onOpenRecord={open}
-            onLog={(r) => logRow(r)}
+            onLog={(r, o) => logRow(r, o)}
           />
         ) : current === "insights" ? (
           <Overview
