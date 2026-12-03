@@ -102,6 +102,20 @@ export function IssueRow({
   const shows = (col: string) => !hidden?.has(col);
   const { save, setDue, setEstimate, setLabels, setProject, setCycle } = useIssueEdits(issue, onPatch);
   const [fallbackNow] = useState(() => new Date());
+  const [renaming, setRenaming] = useState(false);
+  const [draft, setDraft] = useState(issue.title);
+  function commitRename() {
+    const next = draft.trim();
+    setRenaming(false);
+    if (!next || next === issue.title) {
+      setDraft(issue.title);
+      return;
+    }
+    save({ title: next }, () => updateIssue(issue.id, { title: next }), {
+      label: `${issueIdentifier(issue)}: renamed`,
+      run: () => updateIssue(issue.id, { title: issue.title }),
+    });
+  }
   const due = issue.dueDate ? dueLabel(issue.dueDate, now ?? fallbackNow, issue.status) : null;
 
   const href = `/issues/${issue.id}`;
@@ -123,6 +137,7 @@ export function IssueRow({
       labels={labels}
       projects={projects}
       cycles={cycles}
+      onRename={() => setRenaming(true)}
     >
       <div
         data-select-id={onToggleSelect ? issue.id : undefined}
@@ -193,8 +208,32 @@ export function IssueRow({
         </span>
         {/* Labels sit right after the title they describe, not out in the property columns. */}
         <div className="relative flex min-w-0 flex-1 items-center gap-2.5">
+          {renaming ? (
+            <input
+              autoFocus
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={commitRename}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") commitRename();
+                if (e.key === "Escape") {
+                  setDraft(issue.title);
+                  setRenaming(false);
+                }
+              }}
+              aria-label="Task title"
+              className="h-6 min-w-0 flex-1 rounded-sm border bg-background px-1.5 text-ui focus:outline-none focus:ring-2 focus:ring-ring/40"
+            />
+          ) : (
           <Link
             href={href}
+            onKeyDown={(e) => {
+              if (e.key === "F2") {
+                e.preventDefault();
+                setDraft(issue.title);
+                setRenaming(true);
+              }
+            }}
             className={cn(
               "min-w-0 truncate rounded-sm font-[450] outline-offset-2",
               issue.status === "done" || issue.status === "canceled"
@@ -204,6 +243,7 @@ export function IssueRow({
           >
             {issue.title}
           </Link>
+          )}
           {shows("labels") &&
             (labels ? (
               <span className="hidden shrink-0 lg:flex">

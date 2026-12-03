@@ -102,6 +102,7 @@ import type {
   SavedViewConfig,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { QuickAdd } from "@/components/quick-add";
 
 type View = "list" | "board" | "timeline" | "calendar";
 
@@ -162,6 +163,7 @@ export function IssuesView({
   cycles = [],
   milestones = [],
   blockedIds = [],
+  currentUserId,
   defaultGroupBy = "status",
   embedded = false,
   cycleSwitcher = false,
@@ -188,6 +190,8 @@ export function IssuesView({
    * offers to filter on it.
    */
   blockedIds?: string[];
+  /** Signed-in user, for the "My open" quick filter. Omit and that tab is hidden. */
+  currentUserId?: string;
   /**
    * Opening grouping for surfaces where one dimension is the point — the
    * roadmap groups by milestone. A stored preference still wins: this is the
@@ -287,6 +291,54 @@ export function IssuesView({
     if (config.view === "list" || config.view === "board" || config.view === "timeline" || config.view === "calendar")
       setView(config.view);
   }
+
+  const OPEN_STATUSES = ["backlog", "todo", "in_progress", "in_review"];
+  const same = (a: Set<string>, b: string[]) => a.size === b.length && b.every((x) => a.has(x));
+  const noOther = (...except: string[]) =>
+    Object.entries({ fStatus, fPriority, fType, fAssignee, fLabel, fCycle, fMilestone, fBlocked })
+      .filter(([k]) => !except.includes(k))
+      .every(([, v]) => v.size === 0);
+  /** One-click filters over the same model the Filter menu edits. */
+  const QUICK: { id: string; label: string; active: boolean; apply: () => void }[] = [
+    {
+      id: "all",
+      label: "All",
+      active: noOther(),
+      apply: () => applyView({ ...currentConfig(), status: [], priority: [], type: [], assignee: [], label: [], cycle: [], milestone: [], blocked: [] }),
+    },
+    {
+      id: "open",
+      label: "Open",
+      active: same(fStatus, OPEN_STATUSES) && noOther("fStatus"),
+      apply: () => applyView({ ...currentConfig(), status: OPEN_STATUSES, priority: [], type: [], assignee: [], label: [], cycle: [], milestone: [], blocked: [] }),
+    },
+    ...(currentUserId
+      ? [
+          {
+            id: "mine",
+            label: "My open",
+            active: same(fStatus, OPEN_STATUSES) && same(fAssignee, [currentUserId]) && noOther("fStatus", "fAssignee"),
+            apply: () => applyView({ ...currentConfig(), status: OPEN_STATUSES, assignee: [currentUserId], priority: [], type: [], label: [], cycle: [], milestone: [], blocked: [] }),
+          },
+        ]
+      : []),
+    {
+      id: "unassigned",
+      label: "Unassigned",
+      active: same(fStatus, OPEN_STATUSES) && same(fAssignee, ["none"]) && noOther("fStatus", "fAssignee"),
+      apply: () => applyView({ ...currentConfig(), status: OPEN_STATUSES, assignee: ["none"], priority: [], type: [], label: [], cycle: [], milestone: [], blocked: [] }),
+    },
+    ...(blockedIds.length
+      ? [
+          {
+            id: "blocked",
+            label: "Blocked",
+            active: same(fStatus, OPEN_STATUSES) && same(fBlocked, ["blocked"]) && noOther("fStatus", "fBlocked"),
+            apply: () => applyView({ ...currentConfig(), status: OPEN_STATUSES, blocked: ["blocked"], priority: [], type: [], assignee: [], label: [], cycle: [], milestone: [] }),
+          },
+        ]
+      : []),
+  ];
 
   function saveView() {
     const name = window.prompt("Name this view");
@@ -887,6 +939,24 @@ export function IssuesView({
         />
       )}
 
+      {/* Quick filters: the common cuts in one click. */}
+      <div className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b px-3 sm:px-4" role="tablist" aria-label="Quick filters">
+        {QUICK.map((q) => (
+          <button
+            key={q.id}
+            role="tab"
+            aria-selected={q.active}
+            onClick={q.apply}
+            className={cn(
+              "h-6 shrink-0 rounded-md px-2 text-xs font-medium transition-colors",
+              q.active ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {q.label}
+          </button>
+        ))}
+      </div>
+
       {/* Toolbar: find, filter, then how to show it — one line at every width. */}
       <div className="flex h-11 shrink-0 items-center gap-1.5 border-b px-3 sm:px-4">
         {embedded && <span className="mr-1 hidden text-ui font-medium sm:inline">{heading}</span>}
@@ -1222,6 +1292,16 @@ export function IssuesView({
                   </div>
                 );
               })}
+              {!foldedGroups.has(g.key) && (
+                <QuickAdd
+                  defaults={{
+                    projectId: defaultProjectId ?? (groupBy === "project" && g.key !== "none" ? g.key : null),
+                    ...(groupBy === "status" ? { status: g.key } : {}),
+                    ...(groupBy === "priority" ? { priority: g.key } : {}),
+                    ...(groupBy === "assignee" ? { assigneeId: g.key === "none" ? null : g.key } : {}),
+                  }}
+                />
+              )}
               {live && !foldedGroups.has(g.key) && g.rows.length > pages[gi] && (
                 <button
                   ref={revealWhenVisible}

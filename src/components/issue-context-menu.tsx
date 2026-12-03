@@ -1,6 +1,6 @@
 "use client";
 
-import { Check } from "lucide-react";
+import { Check, Pencil } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useTransition } from "react";
 import { toast } from "sonner";
@@ -63,6 +63,7 @@ export function IssueContextMenu({
   labels,
   projects,
   cycles,
+  onRename,
   children,
 }: {
   issue: IssueListItem;
@@ -72,6 +73,8 @@ export function IssueContextMenu({
   labels?: Label[];
   projects?: Project[];
   cycles?: Cycle[];
+  /** Starts editing the title in place; the menu item is hidden without it. */
+  onRename?: () => void;
   children: React.ReactElement;
 }) {
   const router = useRouter();
@@ -121,6 +124,16 @@ export function IssueContextMenu({
     <ContextMenu>
       <ContextMenuTrigger render={children} />
       <ContextMenuContent className="min-w-52">
+        {onRename && (
+          <>
+            <ContextMenuItem onClick={onRename}>
+              <Pencil className="size-3.5" />
+              Rename
+              <span className="ml-auto text-[11px] text-muted-foreground">F2</span>
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+          </>
+        )}
         <ContextMenuSub>
           <ContextMenuSubTrigger>Status</ContextMenuSubTrigger>
           <ContextMenuSubContent>
