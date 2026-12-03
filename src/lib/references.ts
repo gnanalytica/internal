@@ -43,3 +43,20 @@ export function extractReferences(doc: unknown): ExtractedRef[] {
   walk(doc);
   return out;
 }
+
+/**
+ * The people tagged in a TipTap document: `entityRef` nodes of kind "user".
+ * Kept apart from `extractReferences` because people aren't part of the
+ * reference graph — they exist to be notified.
+ */
+export function extractUserMentions(doc: unknown): string[] {
+  const out = new Set<string>();
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== "object") return;
+    const n = node as { type?: string; attrs?: Record<string, unknown>; content?: unknown[] };
+    if (n.type === "entityRef" && n.attrs?.kind === "user" && typeof n.attrs.id === "string") out.add(n.attrs.id);
+    if (Array.isArray(n.content)) n.content.forEach(walk);
+  };
+  walk(doc);
+  return [...out];
+}

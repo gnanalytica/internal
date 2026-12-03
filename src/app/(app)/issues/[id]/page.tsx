@@ -3,6 +3,8 @@ import { notFound } from "next/navigation";
 import { IssueDetail } from "@/components/issue-detail";
 import { isGithubConnected } from "@/lib/github";
 import {
+  getCurrentUser,
+  getMyRole,
   getCyclesFlat,
   getBacklinks,
   getIssue,
@@ -44,6 +46,8 @@ export default async function IssueRoute({
     mentionItems,
     backlinks,
     milestones,
+    me,
+    role,
   ] = await Promise.all([
     issuePromise,
     getProjects(ws.id),
@@ -62,6 +66,8 @@ export default async function IssueRoute({
     // The only read that needs the issue: chained on it rather than waiting
     // for the whole batch.
     issuePromise.then((i) => (i?.projectId ? getMilestones(ws.id, i.projectId) : [])),
+    getCurrentUser(ws.id),
+    getMyRole(ws.id),
   ]);
   if (!issue) notFound();
 
@@ -82,6 +88,8 @@ export default async function IssueRoute({
       allIssues={allIssues}
       mentionItems={mentionItems}
       backlinks={backlinks}
+      currentUserId={me.id}
+      canModerate={role === "admin"}
     />
   );
 }

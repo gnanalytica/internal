@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useOptimistic, useState, useTransition } from "react";
 import {
+  ChevronRight,
   CornerLeftUp,
   FileText,
   Link2,
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { format } from "date-fns";
 import { RichEditor } from "@/components/editor/rich-editor";
 import { issueSourceLink } from "@/lib/issue-source";
 import { GitHubIcon } from "@/components/auth/provider-icons";
@@ -25,6 +27,8 @@ import { IssueAttachments } from "@/components/issue-attachments";
 import { IssueTimeline } from "@/components/issue-timeline";
 import {
   CyclePicker,
+  DuePicker,
+  EstimatePicker,
   LabelPicker,
   MilestonePicker,
   MultiAssigneePicker,
@@ -107,6 +111,8 @@ export function IssueDetail({
   allIssues,
   mentionItems,
   backlinks,
+  currentUserId,
+  canModerate,
 }: {
   issue: IssueDetailData;
   projects: Project[];
@@ -124,6 +130,9 @@ export function IssueDetail({
   allIssues: FlatIssue[];
   mentionItems: MentionItem[];
   backlinks: BacklinkItem[];
+  currentUserId: string;
+  /** Admins may delete anyone's comment. */
+  canModerate: boolean;
 }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
@@ -238,7 +247,7 @@ export function IssueDetail({
             <div className="mt-3 text-[15px]">
               <RichEditor
                 content={(issue.description as JSONContent) ?? null}
-                placeholder="Add a description… ('/' for blocks, '@' to link)"
+                placeholder="Add a description… ('/' for blocks, '@' to mention people or link tasks)"
                 onChange={(json) => void updateIssue(issue.id, { description: json })}
                 mentionItems={mentionItems}
               />
@@ -338,6 +347,8 @@ export function IssueDetail({
                 issueId={issue.id}
                 timeline={timeline}
                 members={members}
+                currentUserId={currentUserId}
+                canModerate={canModerate}
               />
             </div>
           </div>
@@ -400,11 +411,23 @@ export function IssueDetail({
               />
             </PropRow>
             <PropRow label="Cycle">
-              <CyclePicker
-                cycles={cycles}
-                value={issue.cycleId}
-                onChange={(v) => persist(() => updateIssue(issue.id, { cycleId: v }), { cycleId: v })}
-              />
+              <div className="flex items-center gap-1">
+                <CyclePicker
+                  cycles={cycles}
+                  value={issue.cycleId}
+                  onChange={(v) => persist(() => updateIssue(issue.id, { cycleId: v }), { cycleId: v })}
+                />
+                {issue.cycleId && (
+                  <Link
+                    href={`/cycles/${issue.cycleId}`}
+                    title="Open cycle"
+                    aria-label="Open cycle"
+                    className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  >
+                    <ChevronRight className="size-3.5" />
+                  </Link>
+                )}
+              </div>
             </PropRow>
             {/* Tasks attach straight to a milestone — the feature layer was
                 removed from the product model, and its picker outlived it. */}
@@ -416,74 +439,52 @@ export function IssueDetail({
               />
             </PropRow>
             <PropRow label="Start">
-              <input
-                type="date"
-                value={
-                  issue.startDate
-                    ? new Date(issue.startDate).toISOString().slice(0, 10)
-                    : ""
-                }
-                max={
-                  issue.dueDate
-                    ? new Date(issue.dueDate).toISOString().slice(0, 10)
-                    : undefined
-                }
-                onChange={(e) =>
-                  persist(() => updateIssue(issue.id, { startDate: e.target.value || null }), {
-                    startDate: e.target.value ? new Date(`${e.target.value}T00:00:00Z`) : null,
+              <DuePicker
+                value={issue.startDate ? new Date(issue.startDate).toISOString().slice(0, 10) : null}
+                onChange={(v) =>
+                  persist(() => updateIssue(issue.id, { startDate: v }), {
+                    startDate: v ? new Date(`${v}T00:00:00Z`) : null,
                   })
                 }
-                className="w-full rounded-md border bg-transparent px-2 py-1 text-xs outline-none focus:border-brand"
+                trigger={
+                  <span className={cn(!issue.startDate && "text-muted-foreground")}>
+                    {issue.startDate ? format(new Date(issue.startDate), "d MMM yyyy") : "Set start date"}
+                  </span>
+                }
               />
             </PropRow>
             <PropRow label="Due">
-              <input
-                type="date"
-                value={
-                  issue.dueDate
-                    ? new Date(issue.dueDate).toISOString().slice(0, 10)
-                    : ""
-                }
-                min={
-                  issue.startDate
-                    ? new Date(issue.startDate).toISOString().slice(0, 10)
-                    : undefined
-                }
-                onChange={(e) =>
-                  persist(() => updateIssue(issue.id, { dueDate: e.target.value || null }), {
-                    dueDate: e.target.value ? new Date(`${e.target.value}T00:00:00Z`) : null,
+              <DuePicker
+                value={issue.dueDate ? new Date(issue.dueDate).toISOString().slice(0, 10) : null}
+                onChange={(v) =>
+                  persist(() => updateIssue(issue.id, { dueDate: v }), {
+                    dueDate: v ? new Date(`${v}T00:00:00Z`) : null,
                   })
                 }
-                className={cn(
-                  "w-full rounded-md border bg-transparent px-2 py-1 text-xs outline-none focus:border-brand",
-                  isOverdue(issue.dueDate, issue.status) && "border-destructive/50 text-destructive",
-                )}
+                trigger={
+                  <span
+                    className={cn(
+                      !issue.dueDate && "text-muted-foreground",
+                      isOverdue(issue.dueDate, issue.status) && "text-destructive",
+                    )}
+                  >
+                    {issue.dueDate ? format(new Date(issue.dueDate), "d MMM yyyy") : "Set due date"}
+                  </span>
+                }
               />
             </PropRow>
             <PropRow label="Estimate">
-              <select
-                value={issue.estimate ?? ""}
-                onChange={(e) =>
-                  persist(
-                    () =>
-                      updateIssue(issue.id, {
-                        estimate: e.target.value === "" ? null : Number(e.target.value),
-                      }),
-                    { estimate: e.target.value === "" ? null : Number(e.target.value) },
-                  )
+              <EstimatePicker
+                value={issue.estimate ?? null}
+                onChange={(v) => persist(() => updateIssue(issue.id, { estimate: v }), { estimate: v })}
+                trigger={
+                  <span className={cn(issue.estimate == null && "text-muted-foreground")}>
+                    {issue.estimate == null
+                      ? "Set estimate"
+                      : `${issue.estimate} ${issue.estimate === 1 ? "point" : "points"}`}
+                  </span>
                 }
-                className="w-full rounded-md border bg-transparent px-2 py-1 text-xs outline-none focus:border-brand"
-              >
-                <option value="">—</option>
-                {/* A carried-over task can hold a remainder (say 4) that isn't on the scale. */}
-                {[...new Set([1, 2, 3, 5, 8, 13, ...(issue.estimate != null ? [issue.estimate] : [])])]
-                  .sort((a, b) => a - b)
-                  .map((n) => (
-                    <option key={n} value={n}>
-                      {n} {n === 1 ? "point" : "points"}
-                    </option>
-                  ))}
-              </select>
+              />
             </PropRow>
             {issue.estimate != null && issue.estimate > 0 && issue.status !== "done" && issue.status !== "canceled" && (
               <PropRow label="Done">
@@ -572,8 +573,8 @@ export function IssueDetail({
 
 function PropRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-2 py-1">
-      <span className="w-16 shrink-0 text-xs text-muted-foreground">{label}</span>
+    <div className="flex min-h-7 items-center gap-2">
+      <span className="w-[4.5rem] shrink-0 text-xs text-muted-foreground">{label}</span>
       <div className="min-w-0 flex-1">{children}</div>
     </div>
   );

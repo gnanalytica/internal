@@ -2,7 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { X } from "lucide-react";
+import { ArrowUp, X } from "lucide-react";
+import { toast } from "sonner";
 
 import { SmilePlus } from "lucide-react";
 
@@ -133,10 +134,14 @@ export function IssueTimeline({
   issueId,
   timeline,
   members,
+  currentUserId,
+  canModerate = false,
 }: {
   issueId: string;
   timeline: TimelineItem[];
   members: Member[];
+  currentUserId?: string;
+  canModerate?: boolean;
 }) {
   const router = useRouter();
   const [body, setBody] = useState("");
@@ -155,11 +160,17 @@ export function IssueTimeline({
 
   function submit() {
     if (!body.trim()) return;
+    const text = body;
     startTransition(async () => {
-      await addComment(issueId, body);
-      setBody("");
-      mention.close();
-      router.refresh();
+      try {
+        await addComment(issueId, text);
+        setBody("");
+        mention.close();
+        router.refresh();
+      } catch (e) {
+        // The draft stays in the box so nothing typed is lost.
+        toast.error(e instanceof Error ? e.message : "Couldn't post that comment");
+      }
     });
   }
 
@@ -189,18 +200,24 @@ export function IssueTimeline({
                   <span className="text-[11px] text-muted-foreground">
                     <RelativeTime date={item.createdAt} />
                   </span>
-                  <button
-                    onClick={() =>
-                      startTransition(async () => {
-                        await deleteComment(item.id);
-                        router.refresh();
-                      })
-                    }
-                    className="ml-auto text-muted-foreground opacity-0 hover:text-destructive group-hover:opacity-100"
-                    aria-label="Delete comment"
-                  >
-                    <X className="size-3.5" />
-                  </button>
+                  {(canModerate || (currentUserId && item.author?.id === currentUserId)) && (
+                    <button
+                      onClick={() =>
+                        startTransition(async () => {
+                          try {
+                            await deleteComment(item.id);
+                            router.refresh();
+                          } catch (e) {
+                            toast.error(e instanceof Error ? e.message : "Couldn't delete that comment");
+                          }
+                        })
+                      }
+                      className="ml-auto text-muted-foreground opacity-0 hover:text-destructive group-hover:opacity-100"
+                      aria-label="Delete comment"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  )}
                 </div>
                 <CommentBody body={item.body} members={members} />
                 <ReactionBar
@@ -274,12 +291,18 @@ export function IssueTimeline({
           rows={2}
           className="w-full resize-none bg-transparent px-3 py-2 text-sm outline-none placeholder:text-muted-foreground"
         />
-        <div className="flex items-center justify-between border-t px-2 py-1.5">
+        <div className="flex items-center justify-between px-2 pb-1.5">
           <span className="text-[11px] text-muted-foreground">
             <kbd className="rounded bg-muted px-1 py-0.5 font-mono">⌘↵</kbd> to send
           </span>
-          <Button size="sm" className="h-7" onClick={submit} disabled={pending || !body.trim()}>
-            Comment
+          <Button
+            size="icon"
+            className="size-7 rounded-full"
+            onClick={submit}
+            disabled={pending || !body.trim()}
+            aria-label="Post comment"
+          >
+            <ArrowUp className="size-4" />
           </Button>
         </div>
       </div>
