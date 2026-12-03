@@ -11,6 +11,7 @@ import { CycleVelocity } from "@/components/cycle-velocity";
 import { Button } from "@/components/ui/button";
 import { createCycle } from "@/lib/actions";
 import { cycleSubtitle } from "@/lib/cycle-format";
+import { cycleHealth } from "@/lib/cycle-health";
 import type { CycleCadence } from "@/lib/cycle-cadence";
 import type { CycleSchedule } from "@/lib/cycle-schedule";
 import type { CycleWithCount } from "@/lib/types";
@@ -133,6 +134,8 @@ export function CyclesView({
                     {g.cycles.map((c) => {
                       const status = cycleStatus(c, now);
                       const pct = c.issueCount ? Math.round((c.doneCount / c.issueCount) * 100) : 0;
+                      const health = status === "active" ? cycleHealth(c, now) : null;
+                      const rolled = c.carriedOut?.length ?? 0;
                       return (
                   <Link
                     key={c.id}
@@ -165,7 +168,18 @@ export function CyclesView({
                       </div>
                       <div className="text-xs text-muted-foreground">
                         {cycleSubtitle(c, now)}
+                        {rolled > 0 && ` · ${rolled} rolled over`}
                       </div>
+                      {health?.warning && (
+                        <div
+                          className={cn(
+                            "mt-0.5 text-xs font-medium",
+                            health.state === "behind" ? "text-red-600" : "text-amber-600",
+                          )}
+                        >
+                          {health.warning}
+                        </div>
+                      )}
                     </div>
                     <div className="w-32 shrink-0">
                       <div className="mb-1 flex items-center justify-between text-[11px] text-muted-foreground">
@@ -174,11 +188,24 @@ export function CyclesView({
                         </span>
                         <span>{pct}%</span>
                       </div>
-                      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                      <div
+                        className="relative h-1.5 overflow-hidden rounded-full bg-muted"
+                        title={health ? `${Math.round(health.elapsed * 100)}% of the time has passed` : undefined}
+                      >
                         <div
-                          className="h-full rounded-full bg-brand transition-all"
+                          className={cn(
+                            "h-full rounded-full transition-all",
+                            health?.state === "behind" ? "bg-red-500" : health?.state === "at-risk" ? "bg-amber-500" : "bg-brand",
+                          )}
                           style={{ width: `${pct}%` }}
                         />
+                        {health && (
+                          // Where "on pace" would be: the bar should stay at or past this tick.
+                          <span
+                            className="absolute top-0 h-full w-px bg-foreground/50"
+                            style={{ left: `${Math.round(health.elapsed * 100)}%` }}
+                          />
+                        )}
                       </div>
                     </div>
                   </Link>
