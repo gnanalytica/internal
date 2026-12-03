@@ -24,3 +24,40 @@ describe("touchWorthPosting", () => {
     expect(touchWorthPosting(note("Sent", "", [{ label: "Objection", value: "Price" }]))).toBe(true);
   });
 });
+
+import { storedSummary, touchNote, touchSchema } from "@/lib/prospects/touch";
+
+const base = {
+  kind: "valuer",
+  id: "V1",
+  name: "Dr Rao",
+  channel: "Call",
+  direction: "Outbound",
+  outcome: "Connected",
+  durationMin: 8,
+  summary: "",
+  statusAfter: "Discovery done",
+  nextStep: null,
+  nextStepDate: null,
+};
+
+describe("call details", () => {
+  it("accepts a conversation with details and no free text", () => {
+    const r = touchSchema.safeParse({ ...base, details: [{ label: "Interest", value: "Hot" }] });
+    expect(r.success).toBe(true);
+  });
+
+  it("still needs a note or a detail after a conversation", () => {
+    expect(touchSchema.safeParse({ ...base }).success).toBe(false);
+  });
+
+  it("writes details on the same line as the note", () => {
+    const t = touchSchema.parse({ ...base, summary: "Likes the demo", details: [{ label: "Spoke to", value: "Rao (owner)" }, { label: "Timeline", value: "This month" }] });
+    expect(storedSummary(t)).toBe("Likes the demo — Spoke to: Rao (owner) · Timeline: This month");
+  });
+
+  it("sends details to Slack ahead of what was learnt", () => {
+    const t = touchSchema.parse({ ...base, summary: "x", details: [{ label: "Interest", value: "Warm" }], fields: { objections: "Price" } });
+    expect(touchNote(t).learnt.map((l) => l.label)).toEqual(["Interest", "Objection"]);
+  });
+});
