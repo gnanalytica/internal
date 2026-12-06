@@ -1,13 +1,13 @@
 import { config } from "dotenv";
 config({ path: ".env.local" });
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 
 import { db } from "./index";
 import { crmActivities, crmContacts, deals, projects, users, workspaceMembers } from "./schema";
 import { parseWorkbook } from "../lib/prospects/parse";
 import { listTabs, readTabs } from "../lib/prospects/sheets-api";
 import { PROSPECT_KINDS, PROSPECTS_PRODUCT_KEY, prospectsSheetId, TAB } from "../lib/prospects/schema";
-import { likelySame, memberIdForName, toContact, toTouch } from "../lib/prospects/to-contact";
+import { likelySame, memberIdForName, mergeSamePerson, toContact, toTouch } from "../lib/prospects/to-contact";
 
 /**
  * Copy every prospect from the Google Sheet into crm_contacts, and every
@@ -51,13 +51,19 @@ async function main() {
   const records = [...wb.valuers, ...wb.firms, ...wb.rvos, ...wb.panels, ...wb.banks, ...wb.linkedin];
 
   const unmatchedOwners = new Map<string, number>();
-  const contacts = records.map((r) => {
+  const rows = records.map((r) => {
     const ownerId = memberIdForName(r.assigned, members);
     if (r.assigned.trim() && !ownerId) unmatchedOwners.set(r.assigned.trim(), (unmatchedOwners.get(r.assigned.trim()) ?? 0) + 1);
     return toContact(r, ownerId);
   });
+  // One valuer registered in several asset classes is one person: one contact.
+  const { contacts, aliases, merged } = mergeSamePerson(rows);
+  const refOf = (ref: string) => aliases.get(ref) ?? ref;
   const refs = new Set(contacts.map((c) => c.externalRef));
-  const touches = wb.activity.map(toTouch);
+  const touches = wb.activity.map((a) => {
+    const t = toTouch(a);
+    return t && { ...t, contactRef: refOf(t.contactRef) };
+  });
   const linked = touches.filter((t): t is NonNullable<typeof t> => !!t && refs.has(t.contactRef));
   const unreadable = touches.filter((t) => !t).length;
   const orphaned = touches.filter((t) => t && !refs.has(t.contactRef)).length;
@@ -67,7 +73,8 @@ async function main() {
   for (const r of records) byKind.set(r.kind, (byKind.get(r.kind) ?? 0) + 1);
   console.log(`Workspace ${workspaceId}, ${members.length} members.`);
   console.log(`Sheet read at ${wb.readAt}.`);
-  console.log(`Prospects: ${contacts.length} (${[...byKind].map(([k, n]) => `${k} ${n}`).join(", ")})`);
+  console.log(`Sheet rows: ${records.length} (${[...byKind].map(([k, n]) => `${k} ${n}`).join(", ")})`);
+  console.log(`Contacts: ${contacts.length} (${merged} valuer registrations folded into the same person)`);
   console.log(`  with an owner: ${contacts.filter((c) => c.ownerId).length}; owner names matching no member: ${unmatchedOwners.size ? [...unmatchedOwners].map(([n, c]) => `"${n}" ×${c}`).join(", ") : "none"}`);
   console.log(`Touches: ${linked.length} to import; ${orphaned} name a prospect not in the sheet; ${unreadable} unreadable (no record type, id or time)`);
   console.log(`Look like the same person on two rows: ${same.length}`);
@@ -144,20 +151,20 @@ async function main() {
     console.log(`Touches ${Math.min(i + BATCH, linked.length)}/${linked.length}`);
   }
 
-  // Deals the prospects sync opened point at the sheet by text; give them the real contact too.
-  const linkedDeals = await db
-    .update(deals)
-    .set({ contactId: sql`(select c.id from crm_contacts c where c.workspace_id = ${deals.workspaceId} and c.external_ref = ${deals.prospectRef})` })
-    .where(
-      and(
-        eq(deals.workspaceId, workspaceId),
-        isNotNull(deals.prospectRef),
-        sql`${deals.contactId} is null`,
-        sql`exists (select 1 from crm_contacts c where c.workspace_id = ${deals.workspaceId} and c.external_ref = ${deals.prospectRef})`,
-      ),
-    )
-    .returning({ id: deals.id });
-  console.log(`Deals linked to their contact: ${linkedDeals.length}`);
+  // Deals the prospects sync opened point at the sheet by text ("valuer:IBBI/…");
+  // give them the real contact too, through the merge when it was folded.
+  const open = await db
+    .select({ id: deals.id, ref: deals.prospectRef })
+    .from(deals)
+    .where(and(eq(deals.workspaceId, workspaceId), isNotNull(deals.prospectRef), isNull(deals.contactId)));
+  let linkedDeals = 0;
+  for (const d of open) {
+    const contactId = idOf.get(refOf(d.ref!));
+    if (!contactId) continue;
+    await db.update(deals).set({ contactId }).where(eq(deals.id, d.id));
+    linkedDeals++;
+  }
+  console.log(`Deals linked to their contact: ${linkedDeals} of ${open.length}`);
   console.log("Done.");
 }
 

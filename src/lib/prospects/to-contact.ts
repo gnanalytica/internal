@@ -232,3 +232,80 @@ export function likelySame(contacts: ContactValues[]): { why: string; refs: stri
   }
   return [...groups].filter(([, refs]) => refs.length > 1).map(([why, refs]) => ({ why, refs }));
 }
+
+const normName = (s: string) => s.toLowerCase().replace(/[^a-z]+/g, " ").trim();
+
+/**
+ * One valuer, one contact. IBBI registers a valuer once per asset class, so
+ * the sheet has a row per registration; rows of kind "valuer" with the same
+ * name and the same phone or email are one person. The merged contact keeps
+ * the most advanced stage, the first owner, every registration (as IBBI
+ * sources and `details.registrations`), every note, the soonest follow-up and
+ * the latest contact. Its externalRef is the first registration's; `aliases`
+ * maps every merged row's ref to it, for touches and deals that name another.
+ *
+ * Only valuers: a valuer and their firm sharing a phone are two parties.
+ */
+export function mergeSamePerson(contacts: ContactValues[]): { contacts: ContactValues[]; aliases: Map<string, string>; merged: number } {
+  const parent = contacts.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const seen = new Map<string, number>();
+  contacts.forEach((c, i) => {
+    if (c.kind !== "valuer") return;
+    const name = normName(c.name);
+    if (!name) return;
+    const keys = [phoneKey(c.phone).length === 10 ? `p ${phoneKey(c.phone)}` : "", c.email ? `e ${c.email.toLowerCase()}` : ""].filter(Boolean);
+    for (const k of keys) {
+      const key = `${name}|${k}`;
+      const j = seen.get(key);
+      if (j === undefined) seen.set(key, i);
+      else parent[find(i)] = find(j);
+    }
+  });
+  const groups = new Map<number, ContactValues[]>();
+  contacts.forEach((c, i) => {
+    const root = find(i);
+    groups.set(root, [...(groups.get(root) ?? []), c]);
+  });
+
+  const aliases = new Map<string, string>();
+  const out: ContactValues[] = [];
+  let merged = 0;
+  for (const group of groups.values()) {
+    if (group.length === 1) {
+      out.push(group[0]);
+      continue;
+    }
+    merged += group.length - 1;
+    const sorted = [...group].sort((a, b) => a.externalRef.localeCompare(b.externalRef));
+    const first = sorted[0];
+    const stageOf = (c: ContactValues) => STAGES.indexOf(c.prospectStage as (typeof STAGES)[number]);
+    // Lost only wins when every registration is lost; otherwise the furthest live stage.
+    const live = sorted.filter((c) => c.prospectStage !== "Lost");
+    const stage = live.length ? live.reduce((a, b) => (stageOf(b) > stageOf(a) ? b : a)).prospectStage : "Lost";
+    const withDate = sorted.filter((c) => c.nextStepDate).sort((a, b) => a.nextStepDate!.localeCompare(b.nextStepDate!))[0];
+    const lastContacted = sorted.map((c) => c.lastContacted).filter((d): d is string => !!d).sort().pop() ?? null;
+    const sources: ProspectSource[] = [];
+    for (const c of sorted) for (const s of c.sources) if (!sources.some((x) => x.source === s.source && x.detail === s.detail)) sources.push(s);
+    const notes = [...new Set(sorted.map((c) => c.notes.trim()).filter(Boolean))].join("\n\n");
+    const leadScores = sorted.map((c) => c.leadScore).filter((n): n is number => n !== null);
+    for (const c of sorted) aliases.set(c.externalRef, first.externalRef);
+    out.push({
+      ...first,
+      email: sorted.find((c) => c.email)?.email ?? null,
+      phone: sorted.find((c) => c.phone)?.phone ?? null,
+      ownerId: sorted.find((c) => c.ownerId)?.ownerId ?? null,
+      prospectStage: stage,
+      lifecycleStage: lifecycleOf(STAGES.indexOf(stage as (typeof STAGES)[number])),
+      leadScore: leadScores.length ? Math.max(...leadScores) : null,
+      nextStep: withDate?.nextStep ?? sorted.find((c) => c.nextStep)?.nextStep ?? null,
+      nextStepDate: withDate?.nextStepDate ?? null,
+      lastContacted,
+      disqualified: sorted.every((c) => c.disqualified) ? first.disqualified : "",
+      sources,
+      notes,
+      details: { ...first.details, registrations: sorted.map((c) => ({ ref: c.externalRef, ...c.details })) },
+    });
+  }
+  return { contacts: out, aliases, merged };
+}

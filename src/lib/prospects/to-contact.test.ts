@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ActivityEntry, ProspectRecord } from "./parse";
-import { compact, kindOfRecordType, lifecycleOf, likelySame, memberIdForName, sourcesOf, toContact, toTouch } from "./to-contact";
+import { compact, kindOfRecordType, lifecycleOf, likelySame, memberIdForName, mergeSamePerson, sourcesOf, toContact, toTouch } from "./to-contact";
 
 const blank: ProspectRecord = {
   kind: "valuer",
@@ -179,5 +179,31 @@ describe("likelySame", () => {
     const b = toContact(rec({ kind: "linkedin", id: "LI-1", phone: "09848012345" }), null);
     const c = toContact(rec({ id: "IBBI/RV/2", phone: "" }), null);
     expect(likelySame([a, b, c])).toEqual([{ why: "phone 9848012345", refs: ["valuer:IBBI/RV/1", "linkedin:LI-1"] }]);
+  });
+});
+
+describe("mergeSamePerson", () => {
+  const a = toContact(rec({ id: "IBBI/RV/02/2019/1", status: "Contacted", stage: 1, notes: "first", nextStepDate: "2026-12-20", lastContacted: "2026-11-01" }), null);
+  const b = toContact(rec({ id: "IBBI/RV/07/2019/9", name: "ASHA  RAO", status: "Demo done", stage: 3, assigned: "Parv", notes: "second", nextStepDate: "2026-12-10", nextStep: "Pilot", lastContacted: "2026-11-20" }), "u1");
+  const other = toContact(rec({ id: "IBBI/RV/1/x", name: "Someone Else" }), null);
+  const firm = toContact(rec({ kind: "firm", id: "IBBI/RV-E/1", name: "Asha Rao" }), null);
+
+  it("folds a valuer's registrations into one contact", () => {
+    const { contacts, aliases, merged } = mergeSamePerson([a, b, other, firm]);
+    expect(merged).toBe(1);
+    expect(contacts).toHaveLength(3);
+    const one = contacts.find((c) => c.externalRef === "valuer:IBBI/RV/02/2019/1")!;
+    expect(one).toMatchObject({ prospectStage: "Demo done", lifecycleStage: "qualified", ownerId: "u1", nextStep: "Pilot", nextStepDate: "2026-12-10", lastContacted: "2026-11-20", notes: "first\n\nsecond" });
+    expect(one.sources.map((s) => s.detail)).toEqual(["IBBI/RV/02/2019/1", "IBBI/RV/07/2019/9"]);
+    expect((one.details.registrations as unknown[]).length).toBe(2);
+    expect(aliases.get("valuer:IBBI/RV/07/2019/9")).toBe("valuer:IBBI/RV/02/2019/1");
+  });
+  it("leaves different names and firms alone, even on the same phone", () => {
+    const { contacts } = mergeSamePerson([a, other, firm]);
+    expect(contacts).toHaveLength(3);
+  });
+  it("keeps Lost only when every registration is lost", () => {
+    const lost = toContact(rec({ id: "IBBI/RV/09/1", status: "Lost", stage: 6 }), null);
+    expect(mergeSamePerson([a, lost]).contacts[0].prospectStage).toBe("Contacted");
   });
 });
