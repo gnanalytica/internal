@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { refresh, updateTag } from "next/cache";
 import { z } from "zod";
 
@@ -57,6 +57,19 @@ export async function setRequestState(ticketId: string, state: RequestState): Pr
     .update(tickets)
     .set({ status, updatedAt: new Date() })
     .where(and(eq(tickets.id, z.uuid().parse(ticketId)), eq(tickets.workspaceId, ws.id)));
+  invalidate(ws.id, "tickets", "projects");
+}
+
+/** Move several requests to the same state at once. */
+export async function setRequestsState(ticketIds: string[], state: RequestState): Promise<void> {
+  const ws = await getWorkspace();
+  const ids = [...new Set(z.array(z.uuid()).max(500).parse(ticketIds))];
+  if (!ids.length) return;
+  const status = REQUEST_STATES.find((s) => s.id === stateSchema.parse(state))!.status;
+  await db
+    .update(tickets)
+    .set({ status, updatedAt: new Date() })
+    .where(and(inArray(tickets.id, ids), eq(tickets.workspaceId, ws.id)));
   invalidate(ws.id, "tickets", "projects");
 }
 

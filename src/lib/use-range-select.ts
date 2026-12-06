@@ -7,6 +7,18 @@ const EDGE = 48;
 /** Fastest auto-scroll, px per frame, reached right at the edge. */
 const MAX_SPEED = 18;
 
+/**
+ * The element that actually scrolls: the given one, or the nearest ancestor
+ * that does, for lists that sit inside a page's own scroller.
+ */
+function scrollerOf(el: HTMLElement | null): HTMLElement | null {
+  for (let cur = el; cur; cur = cur.parentElement) {
+    const { overflowY } = getComputedStyle(cur);
+    if (/(auto|scroll)/.test(overflowY) && cur.scrollHeight > cur.clientHeight) return cur;
+  }
+  return el;
+}
+
 type Drag = {
   anchor: string;
   /** Whether this drag ticks rows or unticks them — set by the first row. */
@@ -128,7 +140,7 @@ export function useRangeSelect(order: string[], scrollRef: React.RefObject<HTMLE
     // and keep extending the range under it as rows slide by.
     const tick = () => {
       const d = dragRef.current;
-      const el = scrollRef.current;
+      const el = scrollerOf(scrollRef.current);
       if (d && el) {
         const r = el.getBoundingClientRect();
         let dy = 0;

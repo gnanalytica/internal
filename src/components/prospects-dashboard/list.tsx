@@ -1,11 +1,14 @@
 "use client";
 
-import { ArrowDown, ArrowUp, ChevronDown, Mail, MessageCircle, NotebookPen, Phone, Plus, SlidersHorizontal, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { ArrowDown, ArrowUp, CalendarClock, ChevronDown, Download, Mail, MessageCircle, NotebookPen, Phone, Plus, SlidersHorizontal, UserRound, X } from "lucide-react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
+import { SelectCheckbox } from "@/components/select-checkbox";
+import { SelectionBar, selectionBarButton } from "@/components/selection-bar";
+import { useListSelection } from "@/lib/use-list-selection";
 import { saveProspects } from "@/lib/prospects/actions";
 import { mailtoHref, telHref, whatsappHref } from "@/lib/prospects/contact";
 import { KIND_LABEL, PROSPECT_KINDS, STAGES, type ProspectKind } from "@/lib/prospects/schema";
@@ -46,14 +49,6 @@ function parseSort(v: string): { key: SortKey; dir: 1 | -1 } {
   return key in SORTS ? { key, dir: v.startsWith("-") ? -1 : 1 } : { key: "score", dir: -1 };
 }
 const sortParam = (s: { key: SortKey; dir: 1 | -1 }) => (s.key === "score" && s.dir === -1 ? "" : `${s.dir === -1 ? "-" : ""}${s.key}`);
-
-/** Typing, or a menu, picker or dialog open: list shortcuts stand aside. */
-function shortcutsBlocked(e: KeyboardEvent): boolean {
-  const t = e.target as HTMLElement;
-  if (e.metaKey || e.ctrlKey || e.altKey) return true;
-  if (["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName) || t.isContentEditable) return true;
-  return Boolean(document.querySelector('[role="dialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"]'));
-}
 
 const isBlank = (k: SortKey, r: ProspectRow) => (k === "score" ? r.score === null : k === "due" ? !r.nextStepDate : k === "owner" ? !r.assigned : k === "city" ? !(r.city || r.state) : false);
 
@@ -130,7 +125,6 @@ export function ListView({
   const { save: saveRow } = useRowSave();
   const { move, dialog: stageDialog } = useStageMove(() => {});
   const sort = parseSort(sortValue);
-  const [checked, setChecked] = useState<Set<string>>(new Set());
   const [limit, setLimit] = useState(PAGE);
   // The row has only whether there is a number; the record has the number and the drafted message.
   const reach = async (r: ProspectRow, how: "call" | "whatsapp" | "email") => {
@@ -158,50 +152,26 @@ export function ListView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ofKind, filters, me, current, stage, today, sort]);
   const sortBy = (key: SortKey) => setSort(sortParam(sort.key === key ? { key, dir: sort.dir === 1 ? -1 : 1 } : { key, dir: key === "score" ? -1 : 1 }));
-  const selected = shown.filter((r) => checked.has(keyOf(r)));
   const page = shown.slice(0, limit);
 
-  // j/k move a highlight through the rows, x ticks it, Enter opens it. Desktop list only.
-  const [focusKey, setFocusKey] = useState<string | null>(null);
-  const focusIdx = focusKey ? page.findIndex((r) => keyOf(r) === focusKey) : -1;
-  const keys = useRef({ page, focusIdx, onOpen });
-  useEffect(() => {
-    keys.current = { page, focusIdx, onOpen };
+  // Select as on every list: tick, shift-click or drag down the boxes, or from
+  // the keys (J/K, Shift+↑/↓, X, Enter to open, Esc, Cmd/Ctrl+A). Desktop list;
+  // on a phone the boxes are ticked one at a time.
+  const order = useMemo(() => page.map(keyOf), [page]);
+  const byKey = useMemo(() => new Map(page.map((r) => [keyOf(r), r])), [page]);
+  const tableRef = useRef<HTMLDivElement>(null);
+  const sel = useListSelection({
+    order,
+    scrollRef: tableRef,
+    onOpen: (k) => {
+      const r = byKey.get(k);
+      if (r) onOpen(r);
+    },
   });
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (shortcutsBlocked(e) || !["j", "k", "x", "Enter"].includes(e.key)) return;
-      // Enter on a focused button or link is that control's, not the list's.
-      if (e.key === "Enter" && (e.target as HTMLElement).closest("button, a, [role=button]")) return;
-      const { page, focusIdx, onOpen } = keys.current;
-      if (!page.length) return;
-      if (e.key === "j" || e.key === "k") {
-        // A filter or sort change can drop the highlighted row; then j starts from the top.
-        const next = focusIdx < 0 ? 0 : Math.min(Math.max(focusIdx + (e.key === "j" ? 1 : -1), 0), page.length - 1);
-        setFocusKey(keyOf(page[next]));
-        document.querySelector(`[data-row="${CSS.escape(keyOf(page[next]))}"]`)?.scrollIntoView({ block: "nearest" });
-      } else if (focusIdx >= 0) {
-        const r = page[focusIdx];
-        if (e.key === "x") setChecked((c) => {
-          const next = new Set(c);
-          if (next.has(keyOf(r))) next.delete(keyOf(r));
-          else next.add(keyOf(r));
-          return next;
-        });
-        else onOpen(r);
-      } else return;
-      e.preventDefault();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  const checked = sel.selected;
+  const selected = shown.filter((r) => checked.has(keyOf(r)));
   const allOn = page.length > 0 && page.every((r) => checked.has(keyOf(r)));
-  const toggle = (r: ProspectRow) => {
-    const next = new Set(checked);
-    if (next.has(keyOf(r))) next.delete(keyOf(r));
-    else next.add(keyOf(r));
-    setChecked(next);
-  };
+  const toggle = (r: ProspectRow) => sel.toggle(keyOf(r));
   const counts = useMemo(() => Object.fromEntries(PROSPECT_KINDS.map((k) => [k, rows.filter((r) => r.kind === k).length])), [rows]);
 
   /** Writes the same cells to the selected rows (the first 50) in one batch; the rows change on screen at once. */
@@ -213,7 +183,7 @@ export function ListView({
       patchRows({ keys: targets.map(keyOf), patch });
       const res = await saveProspects(targets, patch);
       // Rows that saved leave the selection; failed ones stay ticked so they can be retried.
-      if (res.ok) setChecked(new Set(res.failed.map((f) => keyOf(targets.find((t) => t.id === f.id)!))));
+      if (res.ok) sel.setSelected(new Set(res.failed.map((f) => keyOf(targets.find((t) => t.id === f.id)!))));
       if (res.failed.length) toast.error(res.message);
       else if (res.ok) toast.success(`${res.ok} ${done}${more ? " (the first 50)" : ""}`);
       else toast.error(res.message);
@@ -241,7 +211,7 @@ export function ListView({
             aria-selected={t.value === kind}
             onClick={() => {
               setKind(t.value);
-              setChecked(new Set());
+              sel.clear();
               setLimit(PAGE);
             }}
             className={cn("h-8 shrink-0 rounded-md px-2.5 text-[13px] whitespace-nowrap", t.value === kind ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted/50 hover:text-foreground")}
@@ -401,12 +371,12 @@ export function ListView({
         {shown.length === 0 && <li className="p-6 text-center text-sm text-muted-foreground">Nothing matches.</li>}
       </ul>
 
-      <div className="overflow-x-auto max-md:hidden">
+      <div ref={tableRef} className="overflow-x-auto max-md:hidden">
         <table className="w-full min-w-[1040px] table-fixed text-[13px]">
           <thead className="text-left text-xs font-medium text-muted-foreground">
             <tr className="border-b">
               <th className="w-9 py-2 pl-1 font-normal">
-                <input type="checkbox" aria-label="Select all on this page" checked={allOn} onChange={() => setChecked(allOn ? new Set() : new Set(page.map(keyOf)))} className="accent-[var(--brand)]" />
+                <input type="checkbox" aria-label="Select all on this page" checked={allOn} onChange={() => (allOn ? sel.clear() : sel.selectAll())} className="accent-[var(--brand)]" />
               </th>
               <SortHead k="name" sort={sort} onSort={sortBy} className="w-[26%] py-2 pr-3 pl-0">
                 Name
@@ -432,17 +402,18 @@ export function ListView({
               <tr
                 key={keyOf(r)}
                 data-row={keyOf(r)}
+                data-select-id={keyOf(r)}
                 onClick={() => onOpen(r)}
-                className={cn("group h-9 cursor-pointer border-b border-border-subtle hover:bg-muted/60", (checked.has(keyOf(r)) || openKey === keyOf(r)) && "bg-selected hover:bg-selected", focusKey === keyOf(r) && "outline-2 -outline-offset-2 outline-brand/50")}
+                className={cn("group group/row h-9 cursor-pointer border-b border-border-subtle hover:bg-muted/60", (checked.has(keyOf(r)) || openKey === keyOf(r)) && "bg-selected hover:bg-selected", sel.focus === keyOf(r) && "outline-2 -outline-offset-2 outline-brand/50")}
               >
-                <td className="pl-1" onClick={(e) => e.stopPropagation()}>
-                  {/* As on task rows: hidden until hover on a mouse, always shown once anything is ticked. */}
-                  <input
-                    type="checkbox"
-                    aria-label={`Select ${r.name}`}
+                <td className="h-9 pl-0.5" onClick={(e) => e.stopPropagation()}>
+                  <SelectCheckbox
                     checked={checked.has(keyOf(r))}
-                    onChange={() => toggle(r)}
-                    className={cn("accent-[var(--brand)]", !checked.size && "[@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover:opacity-100 focus-visible:opacity-100")}
+                    selecting={checked.size > 0}
+                    label={`Select ${r.name}`}
+                    onToggle={() => toggle(r)}
+                    onPointerDown={(e) => sel.pointerDown(keyOf(r), e)}
+                    className="h-9"
                   />
                 </td>
                 <td className="truncate pr-3">
@@ -519,18 +490,17 @@ export function ListView({
       )}
 
       {selected.length > 0 && (
-        <div role="toolbar" aria-label="Bulk actions" className="fixed inset-x-3 bottom-20 z-30 mx-auto flex max-w-fit flex-wrap items-center gap-1 rounded-xl bg-foreground p-1.5 text-[13px] text-background shadow-2xl md:bottom-6">
-          <span className="px-2.5">{selected.length} selected</span>
+        <SelectionBar count={selected.length} total={order.length} noun={["prospect"]} pending={pending} onSelectAll={sel.selectAll} onClear={sel.clear}>
           <OwnerPicker value="" me={me} team={team} disabled={pending} onPick={(n) => bulk({ assigned: n || null }, n ? `assigned to ${n}` : "unassigned")}>
-            <button type="button" className="h-8 rounded-lg bg-background/10 px-2.5 hover:bg-background/20">
-              Assign to…
+            <button type="button" className={selectionBarButton}>
+              <UserRound className="size-3.5 text-muted-foreground" /> Assign to…
             </button>
           </OwnerPicker>
           <DropdownMenu>
-            <DropdownMenuTrigger disabled={pending} className="inline-flex h-8 items-center gap-1 rounded-lg bg-background/10 px-2.5 hover:bg-background/20">
-              Set stage <ChevronDown className="size-3.5 opacity-60" />
+            <DropdownMenuTrigger disabled={pending} className={selectionBarButton}>
+              Set stage <ChevronDown className="size-3 opacity-50" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent className="w-auto min-w-44">
+            <DropdownMenuContent side="top" className="w-auto min-w-44">
               {STAGES.map((s, i) => (
                 <div key={s} className="contents">
                   {i === 6 && <DropdownMenuSeparator />}
@@ -542,17 +512,14 @@ export function ListView({
             </DropdownMenuContent>
           </DropdownMenu>
           <DatePicker value={null} today={today} disabled={pending} allowClear={false} onPick={(iso) => iso && bulk({ next_step_date: iso }, "given a follow-up date")}>
-            <button type="button" className="h-8 rounded-lg bg-background/10 px-2.5 hover:bg-background/20">
-              Follow up…
+            <button type="button" className={selectionBarButton}>
+              <CalendarClock className="size-3.5 text-muted-foreground" /> Follow up…
             </button>
           </DatePicker>
-          <button type="button" onClick={exportCsv} className="h-8 rounded-lg px-2.5 text-background/70 hover:text-background">
-            Export
+          <button type="button" onClick={exportCsv} className={selectionBarButton}>
+            <Download className="size-3.5 text-muted-foreground" /> Export
           </button>
-          <button type="button" aria-label="Clear selection" onClick={() => setChecked(new Set())} className="grid size-8 place-items-center rounded-lg text-background/70 hover:text-background">
-            <X className="size-4" />
-          </button>
-        </div>
+        </SelectionBar>
       )}
       {stageDialog}
       <span className="sr-only" aria-live="polite">

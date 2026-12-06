@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   AtSign,
@@ -14,6 +15,7 @@ import {
   UserPlus,
 } from "lucide-react";
 
+import { BulkActionBar, type BulkMenu } from "@/components/bulk-action-bar";
 import { UserAvatar } from "@/components/glyphs";
 import { IssueRow } from "@/components/issue-row";
 import { NewIssueDialog } from "@/components/new-issue-dialog";
@@ -21,6 +23,9 @@ import { RelativeTime } from "@/components/relative-time";
 import { Topbar } from "@/components/topbar";
 import { Button } from "@/components/ui/button";
 import { MY_WORK_BUCKETS, groupMyWork, longDate, type MyWorkBucketId } from "@/lib/my-work";
+import { istDay } from "@/lib/scorecard";
+import { issueListKey, useIssueBulk } from "@/lib/use-issue-bulk";
+import { useListSelection } from "@/lib/use-list-selection";
 import type { IssueListItem, Label, Member, NotificationItem, PortfolioHealth, Project } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -103,6 +108,22 @@ export function MyWorkView({
   const shownGroups = groups.filter((g) => g.items.length > 0 && (!focus || g.id === focus));
   const nothingOpen = open === 0;
 
+  // Select several tasks and change them at once, as on Tasks. The order is
+  // the rows as drawn: folded buckets and rows past "Show all" left out.
+  const router = useRouter();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const rowOrder = shownGroups.flatMap((g) =>
+    folded.has(g.id) && focus !== g.id ? [] : (expanded.has(g.id) ? g.items : g.items.slice(0, BUCKET_PAGE)).map((i) => i.id),
+  );
+  const [bulkMenu, setBulkMenu] = useState<BulkMenu | null>(null);
+  const sel = useListSelection({
+    order: rowOrder,
+    scrollRef,
+    onOpen: (id) => router.push(`/issues/${id}`),
+    onKey: (e, f) => issueListKey(e, f, { selectedCount: sel.selected.size, toggle: sel.toggle, openMenu: setBulkMenu, cycles: false }),
+  });
+  const bulk = useIssueBulk({ issues, setIssues, members, clear: sel.clear });
+
   const newTask = (
     <NewIssueDialog
       projects={projects}
@@ -120,7 +141,7 @@ export function MyWorkView({
     <div className="flex h-full flex-col">
       <Topbar breadcrumb={[{ label: "Home", icon: <House className="size-3.5" /> }]} actions={newTask} />
 
-      <div className="scrollbar-thin flex-1 overflow-y-auto">
+      <div ref={scrollRef} className="scrollbar-thin flex-1 overflow-y-auto pb-16">
         <div className="mx-auto grid w-full max-w-[1200px] gap-x-8 gap-y-6 px-4 py-6 sm:px-6 lg:py-8 xl:grid-cols-[minmax(0,1fr)_300px]">
           <section aria-labelledby="my-work-title" className="min-w-0">
             <header className="mb-5 flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
@@ -251,6 +272,11 @@ export function MyWorkView({
                               now={now}
                               showAssignees={false}
                               showCreated={false}
+                              selected={sel.selected.has(issue.id)}
+                              onToggleSelect={() => sel.toggle(issue.id)}
+                              onSelectPointerDown={(e) => sel.pointerDown(issue.id, e)}
+                              selecting={sel.selected.size > 0}
+                              focused={sel.focus === issue.id}
                             />
                           ))}
                           {g.items.length > BUCKET_PAGE && (
@@ -402,6 +428,24 @@ export function MyWorkView({
           </aside>
         </div>
       </div>
+
+      {sel.selected.size > 0 && (
+        <BulkActionBar
+          count={sel.selected.size}
+          total={rowOrder.length}
+          members={members}
+          projects={projects}
+          labels={labels}
+          pending={bulk.pending}
+          onApply={(patch, done) => bulk.apply(sel.selectedIds, patch, done)}
+          onDelete={() => bulk.remove(sel.selectedIds)}
+          onSelectAll={sel.selectAll}
+          onClear={sel.clear}
+          menu={bulkMenu}
+          onMenu={setBulkMenu}
+          today={istDay(now)}
+        />
+      )}
     </div>
   );
 }

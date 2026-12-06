@@ -1,15 +1,19 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useTransition } from "react";
-import { AtSign, Bell, CheckCheck, CircleDot, MessageSquare, UserPlus } from "lucide-react";
+import { useMemo, useRef, useState, useTransition } from "react";
+import { AtSign, Bell, CheckCheck, CircleDot, Mail, MailOpen, MessageSquare, UserPlus } from "lucide-react";
+import { toast } from "sonner";
 
 import { RelativeTime } from "@/components/relative-time";
 import { UserAvatar } from "@/components/glyphs";
+import { SelectCheckbox } from "@/components/select-checkbox";
+import { SelectionBar, selectionBarButton } from "@/components/selection-bar";
 import { Topbar } from "@/components/topbar";
 import { Button } from "@/components/ui/button";
-import { markAllNotificationsRead, markNotificationRead } from "@/lib/actions";
+import { markAllNotificationsRead, markNotificationRead, markNotificationsRead } from "@/lib/actions";
 import type { NotificationItem } from "@/lib/types";
+import { useListSelection } from "@/lib/use-list-selection";
 import { cn } from "@/lib/utils";
 
 /** Today / Yesterday / This week / Earlier, India time, newest first. */
@@ -46,10 +50,46 @@ function typeIcon(type: string) {
   }
 }
 
-export function InboxView({ notifications }: { notifications: NotificationItem[] }) {
+export function InboxView({ notifications: initial }: { notifications: NotificationItem[] }) {
   const router = useRouter();
-  const [, startTransition] = useTransition();
+  const [pending, startTransition] = useTransition();
+  // Read/unread flips show at once; the server's copy replaces this on refresh.
+  const [notifications, setNotifications] = useState(initial);
+  const [seen, setSeen] = useState(initial);
+  if (seen !== initial) {
+    setSeen(initial);
+    setNotifications(initial);
+  }
   const hasUnread = notifications.some((n) => !n.read);
+  const groups = useMemo(() => groupByDay(notifications), [notifications]);
+  // Selection follows the rows as drawn: day by day, newest first.
+  const order = useMemo(() => groups.flatMap((g) => g.items.map((n) => n.id)), [groups]);
+  const listRef = useRef<HTMLDivElement>(null);
+  const sel = useListSelection({
+    order,
+    scrollRef: listRef,
+    onOpen: (id) => {
+      const n = notifications.find((x) => x.id === id);
+      if (n) open(n);
+    },
+  });
+
+  function markSelected(read: boolean) {
+    const ids = sel.selectedIds;
+    const before = notifications;
+    const at = new Date();
+    setNotifications((prev) => prev.map((n) => (ids.includes(n.id) ? { ...n, read: read ? (n.read ?? at) : null } : n)));
+    sel.clear();
+    startTransition(async () => {
+      try {
+        await markNotificationsRead(ids, read);
+        toast.success(`Marked ${ids.length} ${read ? "read" : "unread"}`);
+      } catch (e) {
+        setNotifications(before);
+        toast.error(e instanceof Error ? e.message : "Couldn't update them");
+      }
+    });
+  }
 
   function open(n: NotificationItem) {
     startTransition(async () => {
@@ -82,7 +122,7 @@ export function InboxView({ notifications }: { notifications: NotificationItem[]
         }
       />
 
-      <div className="scrollbar-thin flex-1 overflow-y-auto">
+      <div ref={listRef} className="scrollbar-thin flex-1 overflow-y-auto pb-20">
         {notifications.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 py-24 text-center">
             <div className="grid size-12 place-items-center rounded-xl border bg-muted/50">
@@ -97,15 +137,30 @@ export function InboxView({ notifications }: { notifications: NotificationItem[]
           </div>
         ) : (
           <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6">
-            {groupByDay(notifications).map((g) => (
+            {groups.map((g) => (
               <section key={g.label} className="mb-6 last:mb-0">
                 <h2 className="mb-2 px-1 text-xs font-medium text-muted-foreground">{g.label}</h2>
                 <ul className="overflow-hidden rounded-lg border">
                   {g.items.map((n) => (
-                    <li key={n.id} className="border-b border-border-subtle last:border-b-0">
+                    <li
+                      key={n.id}
+                      data-select-id={n.id}
+                      className={cn(
+                        "group/row flex items-stretch border-b border-border-subtle pl-1.5 last:border-b-0",
+                        sel.selected.has(n.id) && "bg-selected",
+                        sel.focus === n.id && "shadow-[inset_2px_0_0_var(--brand)]",
+                      )}
+                    >
+                      <SelectCheckbox
+                        checked={sel.selected.has(n.id)}
+                        selecting={sel.selected.size > 0}
+                        label={`Select ${n.title}`}
+                        onToggle={() => sel.toggle(n.id)}
+                        onPointerDown={(e) => sel.pointerDown(n.id, e)}
+                      />
                       <button
                         onClick={() => open(n)}
-                        className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/60"
+                        className="flex min-w-0 flex-1 items-start gap-3 py-3 pr-4 pl-1.5 text-left transition-colors hover:bg-muted/60"
                       >
                         <span className="mt-0.5 shrink-0">
                           {n.actor ? (
@@ -145,6 +200,24 @@ export function InboxView({ notifications }: { notifications: NotificationItem[]
           </div>
         )}
       </div>
+
+      {sel.selected.size > 0 && (
+        <SelectionBar
+          count={sel.selected.size}
+          total={order.length}
+          noun={["notification"]}
+          pending={pending}
+          onSelectAll={sel.selectAll}
+          onClear={sel.clear}
+        >
+          <button type="button" disabled={pending} className={selectionBarButton} onClick={() => markSelected(true)}>
+            <MailOpen className="size-3.5 text-muted-foreground" /> Mark read
+          </button>
+          <button type="button" disabled={pending} className={selectionBarButton} onClick={() => markSelected(false)}>
+            <Mail className="size-3.5 text-muted-foreground" /> Mark unread
+          </button>
+        </SelectionBar>
+      )}
     </div>
   );
 }
