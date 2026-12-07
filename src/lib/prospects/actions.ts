@@ -7,8 +7,10 @@ import type { DealContext } from "./deals";
 import { PROSPECTS_TAG } from "./read";
 import type { ProspectKind } from "./schema";
 import { isAssignedTo } from "./stats";
-import { addLinkedInLead, addProspectComment, assignProspects, type AddLeadResult, BULK_LIMIT, logProspectTouch, saveProspectRecord, saveProspectRecords, type BulkResult, type ProspectResult } from "./service";
+import { addLinkedInLead, addProspect, addProspectComment, addProspectSource, importProspects, previewProspectImport, type AddProspectResult, type ImportResult, type ImportRowCheck, assignProspects, type AddLeadResult, BULK_LIMIT, logProspectTouch, saveProspectRecord, saveProspectRecords, type BulkResult, type ProspectResult } from "./service";
+import type { NewProspectInput } from "./add";
 import type { NewLeadInput } from "./linkedin";
+import type { SourceId } from "./to-contact";
 import type { TouchInput as ServiceTouchInput } from "./touch";
 
 export type ActionResult = ProspectResult;
@@ -80,6 +82,30 @@ export async function logTouch(input: TouchInput): Promise<ActionResult> {
 export async function addLinkedInProspect(input: NewLeadInput): Promise<AddLeadResult> {
   const { name } = await signedIn();
   return addLinkedInLead(input, name, invalidate);
+}
+
+/** Add a prospect of any kind, from any source (see service.addProspect). */
+export async function addNewProspect(input: NewProspectInput & { force?: boolean }): Promise<AddProspectResult> {
+  const { name } = await signedIn();
+  return addProspect(input, name, invalidate);
+}
+
+/** Note that someone we have came in again from another source. */
+export async function addSourceToProspect(kind: ProspectKind, id: string, source: SourceId, detail: string): Promise<ActionResult> {
+  const { name } = await signedIn();
+  return addProspectSource(kind, id, source, detail, name, invalidate);
+}
+
+/** What importing these rows would do, row by row; writes nothing. */
+export async function previewImport(rows: NewProspectInput[]): Promise<{ ok: true; checks: ImportRowCheck[] } | { ok: false; message: string }> {
+  const { name } = await signedIn();
+  return previewProspectImport(rows, name);
+}
+
+/** Import rows of one kind: new ones added, ones we have skipped or given this source. */
+export async function importProspectRows(rows: NewProspectInput[], duplicates: "skip" | "add-source"): Promise<ImportResult> {
+  const { name } = await signedIn();
+  return importProspects(rows, duplicates, name, invalidate);
 }
 
 /** Re-read the sheet now instead of waiting for the one-minute cache. */
