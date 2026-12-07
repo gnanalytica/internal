@@ -2,7 +2,7 @@
 
 import { ChevronDown, Copy, Inbox, Plus, Search } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 
 import { EmptyState } from "@/components/empty-state";
@@ -10,13 +10,16 @@ import { SendToProductButton, type ProductFeedback } from "@/components/product/
 import { Segmented } from "@/components/prospects-dashboard/bits";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { SelectCheckbox } from "@/components/select-checkbox";
+import { countOf, SelectionBar, selectionBarButton } from "@/components/selection-bar";
 import { convertTicketToIssue, loadTicketComments } from "@/lib/actions";
 import { ageLabel, REQUEST_STATES, REQUEST_VIA, requestState, requestStateMeta, sortRequests, viaLabel, type RequestState, type RequestVia } from "@/lib/customer-success";
-import { createAnswer, createRequest, replyToRequest, setRequestState } from "@/lib/customer-success-actions";
+import { createAnswer, createRequest, replyToRequest, setRequestsState, setRequestState } from "@/lib/customer-success-actions";
 import { requestQuote, ticketSourceRef, touchContact } from "@/lib/send-to-product";
 import { tone } from "@/lib/tones";
 import type { SupportAnswer, TicketWithRelations } from "@/lib/types";
+import { useListSelection } from "@/lib/use-list-selection";
 import { cn } from "@/lib/utils";
 import { dayMonth, type CustomerView } from "./bits";
 
@@ -102,14 +105,35 @@ function EngineeringButton({ request, ctx }: { request: TicketWithRelations; ctx
   );
 }
 
-export function RequestCard({ request, ctx, contact, customerName, onOpenCustomer }: { request: TicketWithRelations; ctx: RequestCtx; contact: string | null; customerName?: string | null; onOpenCustomer?: () => void }) {
+/** A card's selection box, when its list lets you pick several (RequestsTab). */
+type CardSelect = { checked: boolean; selecting: boolean; focused: boolean; onToggle: () => void; onPointerDown: (e: React.PointerEvent) => void };
+
+export function RequestCard({ request, ctx, contact, customerName, onOpenCustomer, select }: { request: TicketWithRelations; ctx: RequestCtx; contact: string | null; customerName?: string | null; onOpenCustomer?: () => void; select?: CardSelect }) {
   const [replyOpen, setReplyOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
   const answered = requestState(request.status) === "answered";
   const via = viaLabel(request.via);
   return (
-    <article aria-label={request.subject} className="flex flex-col gap-2.5 rounded-lg border bg-background p-3">
+    <article
+      aria-label={request.subject}
+      data-select-id={select ? request.id : undefined}
+      className={cn(
+        "group/row flex flex-col gap-2.5 rounded-lg border bg-background p-3",
+        select?.checked && "border-brand/50 bg-selected",
+        select?.focused && "shadow-[inset_2px_0_0_var(--brand)]",
+      )}
+    >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        {select && (
+          <SelectCheckbox
+            checked={select.checked}
+            selecting={select.selecting}
+            label={`Select ${request.subject}`}
+            onToggle={select.onToggle}
+            onPointerDown={select.onPointerDown}
+            className="-my-1 -ml-1"
+          />
+        )}
         <StateMenu request={request} ctx={ctx} />
         {via && <span className="text-xs text-muted-foreground">{via}</span>}
         {customerName !== undefined && (
@@ -386,6 +410,23 @@ export function RequestsTab({ requests, customers, dealNames, ctx, onOpenCustome
   const byDeal = useMemo(() => new Map(customers.filter((c) => c.deal).map((c) => [c.deal!.id, c])), [customers]);
   const count = (f: Filter) => requests.filter((r) => f === "all" || (f === "open" ? requestState(r.status) !== "answered" : requestState(r.status) === f)).length;
   const shown = sortRequests(requests.filter((r) => filter === "all" || (filter === "open" ? requestState(r.status) !== "answered" : requestState(r.status) === filter)));
+  const [pending, start] = useTransition();
+  const listRef = useRef<HTMLDivElement>(null);
+  const order = useMemo(() => shown.map((r) => r.id), [shown]);
+  const sel = useListSelection({ order, scrollRef: listRef });
+  const moveSelected = (next: RequestState) => {
+    const ids = sel.selectedIds;
+    start(async () => {
+      try {
+        await setRequestsState(ids, next);
+        toast.success(`Moved ${countOf(ids.length, "request")} to ${requestStateMeta(next).label}`);
+        sel.clear();
+        ctx.onChanged();
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Couldn't move them.");
+      }
+    });
+  };
   const filters: { value: Filter; label: string }[] = [
     { value: "open", label: "Open" },
     { value: "waiting-us", label: "Waiting on us" },
@@ -417,11 +458,27 @@ export function RequestsTab({ requests, customers, dealNames, ctx, onOpenCustome
         </Button>
       </div>
       {shown.length ? (
-        <div className="flex flex-col gap-2">
+        <div ref={listRef} className="flex flex-col gap-2 pb-16">
           {shown.map((r) => {
             const c = r.dealId ? byDeal.get(r.dealId) : undefined;
             const name = c?.name ?? (r.dealId ? dealNames[r.dealId] ?? null : null);
-            return <RequestCard key={r.id} request={r} ctx={ctx} contact={c ? touchContact(c.name, c.stage) : name} customerName={name} onOpenCustomer={c ? () => onOpenCustomer(c.ref) : undefined} />;
+            return (
+              <RequestCard
+                key={r.id}
+                request={r}
+                ctx={ctx}
+                contact={c ? touchContact(c.name, c.stage) : name}
+                customerName={name}
+                onOpenCustomer={c ? () => onOpenCustomer(c.ref) : undefined}
+                select={{
+                  checked: sel.selected.has(r.id),
+                  selecting: sel.selected.size > 0,
+                  focused: sel.focus === r.id,
+                  onToggle: () => sel.toggle(r.id),
+                  onPointerDown: (e) => sel.pointerDown(r.id, e),
+                }}
+              />
+            );
           })}
         </div>
       ) : (
@@ -432,6 +489,22 @@ export function RequestsTab({ requests, customers, dealNames, ctx, onOpenCustome
         />
       )}
       <NewRequestDialog open={newOpen} onOpenChange={setNewOpen} ctx={ctx} customers={customers} />
+      {sel.selected.size > 0 && (
+        <SelectionBar count={sel.selected.size} total={order.length} noun={["request"]} pending={pending} onSelectAll={sel.selectAll} onClear={sel.clear}>
+          <DropdownMenu>
+            <DropdownMenuTrigger disabled={pending} className={selectionBarButton}>
+              Move to <ChevronDown className="size-3 opacity-50" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side="top" align="center" className="w-44">
+              {REQUEST_STATES.map((s) => (
+                <DropdownMenuItem key={s.id} onClick={() => moveSelected(s.id)}>
+                  {s.label}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </SelectionBar>
+      )}
     </div>
   );
 }

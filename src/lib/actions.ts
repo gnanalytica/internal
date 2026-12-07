@@ -1,6 +1,6 @@
 "use server";
 
-import { and, desc, eq, gte, ilike, inArray, isNull, lt, max, or } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, max, or } from "drizzle-orm";
 import { del, put } from "@vercel/blob";
 import { refresh, revalidateTag, updateTag } from "next/cache";
 import { cookies } from "next/headers";
@@ -1322,8 +1322,19 @@ export async function restorePageVersion(versionId: string) {
 
 /** Soft-delete: move a page (and its descendants) to the trash. */
 export async function deletePage(id: string) {
+  await deletePages([id]);
+}
+
+/** Bulk ids from the browser: uuids only (anything else would fail the query), de-duplicated, at most 500. */
+const bulkIds = (ids: string[]) =>
+  [...new Set(ids)].filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)).slice(0, 500);
+
+/** Move several pages, each with everything under it, to the trash. */
+export async function deletePages(roots: string[]) {
   const ws = await getWorkspace();
   const now = new Date();
+  const start = bulkIds(roots);
+  if (!start.length) return;
 
   // Collect the page and all descendants so a deleted subtree stays consistent.
   const all = await db
@@ -1336,18 +1347,19 @@ export async function deletePage(id: string) {
     arr.push(p.id);
     childrenOf.set(p.parentId, arr);
   }
-  const ids: string[] = [];
-  const stack = [id];
+  const ids = new Set<string>();
+  const stack = [...start];
   while (stack.length) {
     const cur = stack.pop()!;
-    ids.push(cur);
+    if (ids.has(cur)) continue;
+    ids.add(cur);
     for (const child of childrenOf.get(cur) ?? []) stack.push(child);
   }
 
   await db
     .update(pages)
     .set({ deletedAt: now })
-    .where(and(eq(pages.workspaceId, ws.id), inArray(pages.id, ids)));
+    .where(and(eq(pages.workspaceId, ws.id), inArray(pages.id, [...ids])));
   invalidate(ws.id, "pages");
 }
 
@@ -1364,6 +1376,29 @@ export async function restorePage(id: string) {
 export async function deletePageForever(id: string) {
   const ws = await getWorkspace();
   await db.delete(pages).where(and(eq(pages.workspaceId, ws.id), eq(pages.id, id)));
+  invalidate(ws.id, "pages");
+}
+
+/** Bring several trashed pages back. */
+export async function restorePages(ids: string[]) {
+  const ws = await getWorkspace();
+  const list = bulkIds(ids);
+  if (!list.length) return;
+  await db
+    .update(pages)
+    .set({ deletedAt: null })
+    .where(and(eq(pages.workspaceId, ws.id), inArray(pages.id, list)));
+  invalidate(ws.id, "pages");
+}
+
+/** Permanently delete several pages, only ones already in the trash. */
+export async function deletePagesForever(ids: string[]) {
+  const ws = await getWorkspace();
+  const list = bulkIds(ids);
+  if (!list.length) return;
+  await db
+    .delete(pages)
+    .where(and(eq(pages.workspaceId, ws.id), inArray(pages.id, list), isNotNull(pages.deletedAt)));
   invalidate(ws.id, "pages");
 }
 
@@ -2393,6 +2428,25 @@ export async function markNotificationRead(id: string) {
         eq(notifications.workspaceId, ws.id),
         eq(notifications.userId, me.id),
         eq(notifications.id, id),
+      ),
+    );
+  refresh();
+}
+
+/** Mark several of my notifications read, or unread again. */
+export async function markNotificationsRead(ids: string[], read: boolean) {
+  const ws = await getWorkspace();
+  const me = await getCurrentUser(ws.id);
+  const list = bulkIds(ids);
+  if (!list.length) return;
+  await db
+    .update(notifications)
+    .set({ read: read ? new Date() : null })
+    .where(
+      and(
+        eq(notifications.workspaceId, ws.id),
+        eq(notifications.userId, me.id),
+        inArray(notifications.id, list),
       ),
     );
   refresh();

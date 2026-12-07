@@ -92,8 +92,8 @@ export function BulkActionBar({
   onMenu: (m: BulkMenu | null) => void;
   /** Today in India time, yyyy-mm-dd, for the quick due dates. */
   today: string;
-  /** Open cycles of the project every selected task shares; null when the selection spans projects. */
-  cycleChoices: { id: string; name: string; hint?: string }[] | null;
+  /** Open cycles of the project every selected task shares; null when the selection spans projects; left out where the list has no cycles. */
+  cycleChoices?: { id: string; name: string; hint?: string }[] | null;
 }) {
   // Armed for one selection size: change the selection and it disarms, since
   // confirming then would be confirming the wrong thing.
@@ -341,56 +341,58 @@ export function BulkActionBar({
         </DropdownMenu>
 
         {/* Cycle: only within one project, since a cycle belongs to one */}
-        <Popover open={menu === "cycle"} onOpenChange={setCycleOpen}>
-          <PopoverTrigger
-            disabled={pending}
-            render={<Button variant="ghost" size="sm" className={trigger} />}
-          >
-            <Timer className="size-3.5 text-muted-foreground" /> Cycle
-            <Key k="⇧C" />
-          </PopoverTrigger>
-          <PopoverContent side="top" align="center" className="w-64 p-0">
-            {cycleChoices === null ? (
-              <p className="px-3 py-3 text-xs text-muted-foreground">These tasks are in different projects. A cycle belongs to one project, so select tasks from one project to set it.</p>
-            ) : (
-              <Command>
-                <CommandInput placeholder="Move to cycle…" className="h-9" />
-                <CommandList>
-                  <CommandEmpty>No open cycle in this project.</CommandEmpty>
-                  <CommandGroup>
-                    {cycleChoices.map((c) => (
+        {cycleChoices !== undefined && (
+          <Popover open={menu === "cycle"} onOpenChange={setCycleOpen}>
+            <PopoverTrigger
+              disabled={pending}
+              render={<Button variant="ghost" size="sm" className={trigger} />}
+            >
+              <Timer className="size-3.5 text-muted-foreground" /> Cycle
+              <Key k="⇧C" />
+            </PopoverTrigger>
+            <PopoverContent side="top" align="center" className="w-64 p-0">
+              {cycleChoices === null ? (
+                <p className="px-3 py-3 text-xs text-muted-foreground">These tasks are in different projects. A cycle belongs to one project, so select tasks from one project to set it.</p>
+              ) : (
+                <Command>
+                  <CommandInput placeholder="Move to cycle…" className="h-9" />
+                  <CommandList>
+                    <CommandEmpty>No open cycle in this project.</CommandEmpty>
+                    <CommandGroup>
+                      {cycleChoices.map((c) => (
+                        <CommandItem
+                          key={c.id}
+                          value={c.id}
+                          keywords={[c.name]}
+                          onSelect={() => {
+                            setCycleOpen(false);
+                            onApply({ cycleId: c.id }, `Moved ${tasks(count)} to ${c.name}`);
+                          }}
+                          className="gap-2"
+                        >
+                          <Timer className="size-3.5 text-muted-foreground" />
+                          <span className="flex-1 truncate">{c.name}</span>
+                          {c.hint && <span className="text-[10px] text-muted-foreground">{c.hint}</span>}
+                        </CommandItem>
+                      ))}
                       <CommandItem
-                        key={c.id}
-                        value={c.id}
-                        keywords={[c.name]}
+                        value="__none"
+                        keywords={["no cycle", "none", "remove"]}
                         onSelect={() => {
                           setCycleOpen(false);
-                          onApply({ cycleId: c.id }, `Moved ${tasks(count)} to ${c.name}`);
+                          onApply({ cycleId: null }, `Took ${tasks(count)} out of their cycle`);
                         }}
-                        className="gap-2"
+                        className="gap-2 text-muted-foreground"
                       >
-                        <Timer className="size-3.5 text-muted-foreground" />
-                        <span className="flex-1 truncate">{c.name}</span>
-                        {c.hint && <span className="text-[10px] text-muted-foreground">{c.hint}</span>}
+                        No cycle
                       </CommandItem>
-                    ))}
-                    <CommandItem
-                      value="__none"
-                      keywords={["no cycle", "none", "remove"]}
-                      onSelect={() => {
-                        setCycleOpen(false);
-                        onApply({ cycleId: null }, `Took ${tasks(count)} out of their cycle`);
-                      }}
-                      className="gap-2 text-muted-foreground"
-                    >
-                      No cycle
-                    </CommandItem>
-                  </CommandGroup>
-                </CommandList>
-              </Command>
-            )}
-          </PopoverContent>
-        </Popover>
+                    </CommandGroup>
+                  </CommandList>
+                </Command>
+              )}
+            </PopoverContent>
+          </Popover>
+        )}
 
         {/* Project */}
         <Popover open={menu === "project"} onOpenChange={setProjectOpen}>

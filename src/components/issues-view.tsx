@@ -26,7 +26,7 @@ import { BulkActionBar, type BulkMenu, type BulkPatch } from "@/components/bulk-
 import { StatusIcon } from "@/components/glyphs";
 import { IssueBoard } from "@/components/issue-board";
 import { IssueCalendar } from "@/components/issue-calendar";
-import { assigneePatch, runLastUndo, trackSave } from "@/lib/use-issue-save";
+import { trackSave } from "@/lib/use-issue-save";
 import { IssueRow } from "@/components/issue-row";
 import { IssueTimelineView } from "@/components/issue-timeline-view";
 import { NewIssueDialog } from "@/components/new-issue-dialog";
@@ -56,13 +56,12 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 
 import {
-  bulkDeleteIssues,
-  bulkUpdateIssues,
   createSavedView,
   deleteSavedView,
   updateIssue,
 } from "@/lib/actions";
-import { useRangeSelect } from "@/lib/use-range-select";
+import { issueListKey, useIssueBulk } from "@/lib/use-issue-bulk";
+import { useListSelection } from "@/lib/use-list-selection";
 import { issuesToCsv } from "@/lib/csv";
 import { downloadText } from "@/lib/download";
 import { ISSUE_TYPES, PRIORITIES, STATUSES, type StatusId } from "@/lib/constants";
@@ -212,7 +211,6 @@ export function IssuesView({
   const router = useRouter();
   const [issues, setIssues] = useState(initialIssues);
   const [view, setView] = useState<View>("list");
-  const [bulkPending, startBulk] = useTransition();
   const [, startTransition] = useTransition();
   const lastInitial = useRef(initialIssues);
 
@@ -776,110 +774,37 @@ export function IssuesView({
   }, [view, visible, groupBy, sort, foldedGroups, collapsed, shown, live]);
 
   const listRef = useRef<HTMLDivElement>(null);
+
+  // Linear-style triage from the keyboard. The list keys every view shares
+  // (J/K or arrows, Shift+↑/↓ to sweep, X, Enter, Esc, Cmd/Ctrl+A) come from
+  // useListSelection; here S / P / A / L / D / E open the bulk bar's menus for
+  // the selection — or for the focused task when nothing is ticked — Shift+C
+  // its cycle menu, and Z undoes the last change.
+  const [bulkMenu, setBulkMenu] = useState<BulkMenu | null>(null);
   const {
     selected,
     toggle: toggleSelect,
     pointerDown: selectPointerDown,
     clear: clearSelection,
     selectAll,
-  } = useRangeSelect(rowOrder, listRef);
-
-  // Linear-style triage from the keyboard. J/K (or arrows) move a focus ring,
-  // X ticks the focused task, Enter opens it, and S / P / A / L open the bulk
-  // bar's status, priority, assignee or label menu for the selection — or for
-  // the focused task when nothing is ticked. Esc clears; Cmd/Ctrl+A takes
-  // every visible row. All of it stands down while you're typing or a menu or
-  // dialog is open, and a key straight after G is left to the app's "go to".
-  const [focusId, setFocusId] = useState<string | null>(null);
-  const [bulkMenu, setBulkMenu] = useState<BulkMenu | null>(null);
-  const lastG = useRef(0);
-  const focus = focusId && rowOrder.includes(focusId) ? focusId : null;
+    focus,
+  } = useListSelection({
+    order: rowOrder,
+    scrollRef: listRef,
+    // Leaving the list for the board or timeline drops the selection: neither
+    // shows it, and acting on rows you can't see is how things go wrong.
+    enabled: view === "list",
+    onOpen: (id) => router.push(`/issues/${id}`),
+    onKey: (e, focus) => issueListKey(e, focus, { selectedCount: selected.size, toggle: toggleSelect, openMenu: setBulkMenu }),
+  });
+  // Warm the focused task's page so Enter opens it at once.
   useEffect(() => {
-    if (view !== "list") return;
-    const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
-      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) {
-        if (!(t instanceof HTMLInputElement && t.type === "checkbox")) return;
-      }
-      if (document.querySelector("[role=dialog],[role=menu],[data-popup-open]")) return;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a" && rowOrder.length > 0) {
-        e.preventDefault();
-        selectAll();
-        return;
-      }
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "Escape") {
-        if (selected.size > 0) clearSelection();
-        else setFocusId(null);
-        return;
-      }
-      // Shift+C is "move to cycle"; plain C stays the app's create-task key.
-      if (e.shiftKey && e.key.toLowerCase() === "c") {
-        if (selected.size > 0 || focus) {
-          e.preventDefault();
-          if (selected.size === 0 && focus) toggleSelect(focus);
-          setBulkMenu("cycle");
-        }
-        return;
-      }
-      const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-      if (key === "g") {
-        lastG.current = Date.now();
-        return;
-      }
-      if (Date.now() - lastG.current < 1200) {
-        lastG.current = 0;
-        return;
-      }
-      const move = (step: number) => {
-        if (!rowOrder.length) return;
-        e.preventDefault();
-        const i = focus ? rowOrder.indexOf(focus) : -1;
-        const next = rowOrder[i < 0 ? (step > 0 ? 0 : rowOrder.length - 1) : Math.min(rowOrder.length - 1, Math.max(0, i + step))];
-        setFocusId(next);
-        // Warm the task page so Enter opens it at once.
-        router.prefetch(`/issues/${next}`);
-        document.querySelector(`[data-select-id="${CSS.escape(next)}"]`)?.scrollIntoView({ block: "nearest" });
-      };
-      if (key === "j" || key === "ArrowDown") return move(1);
-      if (key === "k" || key === "ArrowUp") return move(-1);
-      if (key === "z") {
-        e.preventDefault();
-        runLastUndo();
-        return;
-      }
-      if (key === "x" && focus) {
-        e.preventDefault();
-        toggleSelect(focus);
-        return;
-      }
-      // Enter on a focused button or link is that control's own business.
-      if (key === "Enter" && t?.closest("a,button,[role=button],[role=menuitem]")) return;
-      if ((key === "Enter" || key === "o") && focus) {
-        e.preventDefault();
-        router.push(`/issues/${focus}`);
-        return;
-      }
-      const menus: Record<string, BulkMenu> = { s: "status", p: "priority", a: "assignee", l: "label", d: "due", e: "estimate" };
-      if (menus[key] && (selected.size > 0 || focus)) {
-        e.preventDefault();
-        if (selected.size === 0 && focus) toggleSelect(focus);
-        setBulkMenu(menus[key]);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [view, selected.size, rowOrder, focus, clearSelection, selectAll, toggleSelect, router]);
-
-  // Leaving the list for the board or timeline drops the selection: neither
-  // shows it, and acting on rows you can't see is how things go wrong.
-  useEffect(() => {
-    if (view !== "list") clearSelection();
-  }, [view, clearSelection]);
+    if (focus) router.prefetch(`/issues/${focus}`);
+  }, [focus, router]);
 
   // Cycles the selection can move into: open cycles of the one project every
   // selected task shares, or null when the selection spans projects.
-  const bulkCycleChoices = useMemo(() => {
+  const bulkCycleChoices = (() => {
     const projectIds = new Set(issues.filter((i) => selected.has(i.id)).map((i) => i.projectId));
     if (projectIds.size !== 1) return null;
     const [pid] = [...projectIds];
@@ -888,50 +813,11 @@ export function IssuesView({
       .filter((c) => c.projectId === pid && cycleStatus(c, now) !== "completed")
       .sort((a, b) => new Date(a.startDate).getTime() - new Date(b.startDate).getTime())
       .map((c) => ({ id: c.id, name: c.name, hint: cycleSubtitle(c, now) }));
-  }, [issues, selected, cycles, now]);
+  })();
 
-  function applyBulk(patch: BulkPatch, done: string) {
-    const ids = [...selected];
-    // Plain fields show at once; project, cycle and labels depend on rules the
-    // server applies (renumbering, skipped rows), so those wait for the refresh.
-    const local: Partial<IssueListItem> = {};
-    if (patch.status !== undefined) local.status = patch.status;
-    if (patch.priority !== undefined) local.priority = patch.priority;
-    if (patch.estimate !== undefined) local.estimate = patch.estimate;
-    if (patch.dueDate !== undefined) local.dueDate = patch.dueDate ? new Date(`${patch.dueDate}T00:00:00Z`) : null;
-    if (patch.assigneeIds !== undefined) Object.assign(local, assigneePatch(members, patch.assigneeIds));
-    const keys = Object.keys(local) as (keyof IssueListItem)[];
-    const before = new Map(
-      issues.filter((i) => ids.includes(i.id)).map((i) => [i.id, Object.fromEntries(keys.map((k) => [k, i[k]]))]),
-    );
-    if (keys.length) setIssues((prev) => prev.map((i) => (before.has(i.id) ? { ...i, ...local } : i)));
-    clearSelection();
-    startBulk(async () => {
-      await trackSave(
-        router,
-        async () => {
-          const res = await bulkUpdateIssues(ids, patch);
-          if (res.skipped) toast.warning(`${done.replace(/\d+ tasks?/, `${res.updated} of ${ids.length}`)} — ${res.skipped} from other projects were left as they were`);
-          else toast.success(done);
-        },
-        () => setIssues((prev) => prev.map((i) => (before.has(i.id) ? { ...i, ...before.get(i.id)! } : i))),
-      );
-    });
-  }
-
-  function deleteSelected() {
-    const ids = [...selected];
-    startBulk(async () => {
-      try {
-        const { deleted } = await bulkDeleteIssues(ids);
-        toast.success(`Deleted ${deleted} ${deleted === 1 ? "task" : "tasks"}`);
-        clearSelection();
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Couldn't delete the tasks");
-      }
-      router.refresh();
-    });
-  }
+  const bulk = useIssueBulk({ issues, setIssues, members, clear: clearSelection });
+  const applyBulk = (patch: BulkPatch, done: string) => bulk.apply([...selected], patch, done);
+  const deleteSelected = () => bulk.remove([...selected]);
 
   function clearFilters() {
     setCycleScope(null);
@@ -1373,7 +1259,7 @@ export function IssuesView({
           total={rowOrder.length}
           members={members}
           projects={projects}
-          pending={bulkPending}
+          pending={bulk.pending}
           onApply={applyBulk}
           onDelete={deleteSelected}
           onSelectAll={selectAll}
