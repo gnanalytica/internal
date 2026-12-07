@@ -523,7 +523,7 @@ export function ListView({
       )}
       {stageDialog}
       <span className="sr-only" aria-live="polite">
-        {pending ? "Saving to the sheet" : ""}
+        {pending ? "Saving…" : ""}
       </span>
     </div>
   );

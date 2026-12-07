@@ -8,6 +8,10 @@
     {
       "path": "/api/cron/prospects-reminder",
       "schedule": "30 3 * * *"
+    },
+    {
+      "path": "/api/cron/prospects-mirror",
+      "schedule": "0 21 * * *"
     }
   ]
 }

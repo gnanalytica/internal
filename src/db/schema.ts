@@ -6,6 +6,7 @@ import type { PricingModel } from "@/lib/pricing";
 import type { StrategyModel } from "@/lib/strategy";
 import {
   boolean,
+  date,
   index,
   integer,
   jsonb,
@@ -1187,9 +1188,52 @@ export const crmContacts = pgTable(
     ownerId: uuid("owner_id").references(() => users.id, { onDelete: "set null" }),
     entity: text("entity").notNull().default("Global"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+
+    // ---- Prospects (moving here from the Google Sheet; see src/lib/prospects/to-contact.ts) ----
+    // Who they are: valuer | firm | rvo | panel | bank | other. Null for a
+    // contact that was never a prospect.
+    kind: text("kind"),
+    // The record this came from, "<sheet kind>:<id>" (e.g. "valuer:IBBI/RV/02/2019/1"):
+    // what deals.prospect_ref, Slack threads and links already use, and what
+    // makes the import safe to run again.
+    externalRef: text("external_ref"),
+    // The sales stage, one of STAGES in src/lib/prospects/schema.ts.
+    prospectStage: text("prospect_stage"),
+    city: text("city"),
+    state: text("state"),
+    nextStep: text("next_step"),
+    nextStepDate: date("next_step_date"),
+    lastContacted: date("last_contacted"),
+    // Why we don't pursue them ("" = we do): DISQUALIFY_REASONS.
+    disqualified: text("disqualified").notNull().default(""),
+    // Where we found them, oldest first: IBBI register, LinkedIn, a referral, an
+    // event… One person can come from several; adding a source to someone we
+    // already have appends here rather than making a second contact.
+    sources: jsonb("sources").$type<ProspectSource[]>().notNull().default([]),
+    // Everything else the sheet held, by kind: register details, lenders,
+    // software, drafts, scores, research, the bank office, the LinkedIn profile.
+    details: jsonb("details").$type<Record<string, unknown>>().notNull().default({}),
+    notes: text("notes").notNull().default(""),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("crm_contacts_ws_idx").on(t.workspaceId)],
+  (t) => [
+    index("crm_contacts_ws_idx").on(t.workspaceId),
+    // Nulls never collide, so contacts that were never prospects are unaffected.
+    uniqueIndex("crm_contacts_external_ref_idx").on(t.workspaceId, t.externalRef),
+    index("crm_contacts_ws_kind_idx").on(t.workspaceId, t.kind),
+  ],
 );
+
+/** One place a prospect came from (crm_contacts.sources). */
+export type ProspectSource = {
+  /** ibbi | linkedin | referral | event | website | whatsapp | call | cold_list | sheet | other */
+  source: string;
+  /** The profile link, who referred them, which event… */
+  detail?: string;
+  addedBy?: string;
+  /** yyyy-mm-dd */
+  addedOn?: string;
+};
 
 /** Sales pipeline: a deal/opportunity, scoped to one project. */
 export const deals = pgTable(
@@ -1260,10 +1304,22 @@ export const crmActivities = pgTable(
     done: boolean("done").notNull().default(false),
     actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    // ---- A touch on a prospect (the sheet's Activity tab) ----
+    channel: text("channel"), // WhatsApp | Email | Call | LinkedIn | Meeting | Other
+    direction: text("direction"), // Outbound | Inbound
+    outcome: text("outcome"), // OUTCOMES in src/lib/prospects/schema.ts
+    durationMin: integer("duration_min"),
+    stageAfter: text("stage_after"),
+    // The person's name as the sheet had it, when it matched no member.
+    actorName: text("actor_name"),
+    // The Activity row's id, so the import can run again without doubling touches.
+    externalRef: text("external_ref"),
   },
   (t) => [
     index("crm_activities_ws_idx").on(t.workspaceId),
     index("crm_activities_deal_idx").on(t.dealId),
+    index("crm_activities_contact_idx").on(t.contactId),
+    uniqueIndex("crm_activities_external_ref_idx").on(t.workspaceId, t.externalRef),
   ],
 );
 

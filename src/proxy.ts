@@ -62,9 +62,13 @@ export const config = {
   // (the route's own secret check never runs). Each of those routes fails
   // closed on its own secret instead.
   //
+  // `api/mcp` is the hosted MCP server. It authenticates with a bearer key and
+  // must answer an anonymous call with a 401 that points at the OAuth metadata
+  // under `.well-known`, which MCP clients read before anyone has signed in.
+  //
   // `api/slack` is Slack calling in. It carries Slack's request signature, not
   // a session, and the adapter rejects anything unsigned.
   matcher: [
-    "/((?!api/auth|api/oauth|api/v1|api/cron|api/sheet-sync|api/slack|auth|_next/static|_next/image|favicon.ico|manifest.webmanifest|icon-|icon.png|apple-icon|delete-account).*)",
+    "/((?!api/auth|api/oauth|api/v1|api/mcp|.well-known|api/cron|api/sheet-sync|api/slack|auth|_next/static|_next/image|favicon.ico|manifest.webmanifest|icon-|icon.png|apple-icon|delete-account).*)",
   ],
 };

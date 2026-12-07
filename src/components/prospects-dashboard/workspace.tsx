@@ -37,6 +37,8 @@ export type WorkspaceData = {
   readAt: string;
   warnings: string[];
   sheetUrl: string;
+  /** The database is the master copy (PROSPECTS_STORE=db); the sheet is only a read-only copy of it. */
+  sheetReadOnly?: boolean;
   me: string;
   team: string[];
   scope: "focus" | "all";
@@ -357,10 +359,10 @@ export function ProspectsWorkspace({ data, deals, customers }: { data: Workspace
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={refresh}>
-                <RefreshCw /> Re-read the sheet
+                <RefreshCw /> Refresh
               </DropdownMenuItem>
               <DropdownMenuItem render={<a href={data.sheetUrl} target="_blank" rel="noreferrer" />}>
-                <ExternalLink /> Open the sheet
+                <ExternalLink /> {data.sheetReadOnly ? "Open the sheet (read-only copy)" : "Open the sheet"}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
