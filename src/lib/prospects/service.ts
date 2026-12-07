@@ -318,7 +318,7 @@ export async function addProspectSource(kind: ProspectKind, id: string, source: 
 /** The most rows one import call takes; the dialog sends bigger files in parts. */
 export const IMPORT_LIMIT = 500;
 
-export type ImportRowCheck = { row: number; status: "new" } | { row: number; status: "invalid"; message: string } | { row: number; status: "duplicate"; match: Match; sameId: boolean };
+export type ImportRowCheck = { row: number; status: "new" } | { row: number; status: "invalid"; message: string } | { row: number; status: "duplicate"; match: Match; sameId: boolean; inFile: boolean };
 
 /**
  * What an import would do with each row: add it, or not (with why), or find
@@ -338,9 +338,10 @@ function checkRows(rows: NewProspectInput[], records: ProspectRecord[], by: stri
       checks.push({ row, status: "invalid", message: problem ?? "Not readable." });
       return;
     }
-    const match = findMatches(p, records)[0] ?? findMatches(p, earlier)[0];
+    const known = findMatches(p, records)[0];
+    const match = known ?? findMatches(p, earlier)[0];
     parsed.push(p);
-    if (match) checks.push({ row, status: "duplicate", match, sameId: Boolean(match.sameId) });
+    if (match) checks.push({ row, status: "duplicate", match, sameId: Boolean(match.sameId), inFile: !known });
     else checks.push({ row, status: "new" });
     // Later rows are checked against this one too, as if it were already added.
     // Only the columns the check looks at; the ID column so it reads as a record at all.
@@ -388,10 +389,9 @@ export async function importProspects(rows: NewProspectInput[], duplicates: "ski
     let sourcesAdded = 0;
     const dupes = checks.filter((c): c is Extract<ImportRowCheck, { status: "duplicate" }> => c.status === "duplicate");
     if (duplicates === "add-source") {
-      // A row that repeats an earlier row of this file matches a record not saved under that id; leave it.
-      const real = new Set(PROSPECT_KINDS.flatMap((k) => recordsOf(wb, k)).map((r) => `${r.kind}:${r.id}`));
+      // A row that repeats an earlier row of this file has no record to add to; it is left out.
       for (const c of dupes) {
-        if (!real.has(`${c.match.kind}:${c.match.id}`)) continue;
+        if (c.inFile) continue;
         const p = parsed[c.row]!;
         await addSourceDb(c.match.kind, c.match.id, sourceEntry(p.source, p.sourceDetail, by1, today), sourceNote(today, by1, p.source, p.sourceDetail, true));
         sourcesAdded++;

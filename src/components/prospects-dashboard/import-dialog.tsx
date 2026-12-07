@@ -124,6 +124,8 @@ export function ImportDialog({ open, onOpenChange, onDone }: { open: boolean; on
     });
 
   const count = (s: ImportRowCheck["status"]) => checks?.filter((c) => c.status === s).length ?? 0;
+  /** People we already have (not rows repeating this file): the ones a source can be added to. */
+  const known = checks?.filter((c) => c.status === "duplicate" && !c.inFile).length ?? 0;
   const hasName = columns?.includes("name") || (kind === "bank" && columns?.includes("organisation"));
   const reg = REGISTER_ID[kind];
 
@@ -237,7 +239,7 @@ export function ImportDialog({ open, onOpenChange, onDone }: { open: boolean; on
               <p className="text-sm">
                 <span className="font-medium">{count("new")} new</span> · {count("duplicate")} already there · {count("invalid")} incomplete
               </p>
-              {count("duplicate") > 0 && (
+              {known > 0 && (
                 <div className="flex flex-wrap items-center gap-2 text-sm">
                   <span className="text-muted-foreground">People we already have:</span>
                   <Chips
@@ -265,7 +267,7 @@ export function ImportDialog({ open, onOpenChange, onDone }: { open: boolean; on
                               c.message
                             ) : (
                               <span className="inline-flex items-center gap-1">
-                                <KindDot kind={c.match.kind} /> {c.match.id.startsWith("row ") ? `Same as ${c.match.id}` : c.match.name || c.match.id} · {c.match.why}
+                                <KindDot kind={c.match.kind} /> {c.inFile ? `Repeats an earlier row (${c.match.why})` : `${c.match.name || c.match.id} · ${c.match.why}`}
                               </span>
                             )}
                           </td>
@@ -295,8 +297,8 @@ export function ImportDialog({ open, onOpenChange, onDone }: { open: boolean; on
               {pending ? "Checking…" : `Check ${rows.length.toLocaleString("en-IN")} rows`}
             </Button>
           ) : (
-            <Button type="button" size="sm" disabled={pending || (count("new") === 0 && (duplicates === "skip" || count("duplicate") === 0))} onClick={run}>
-              {pending ? "Importing…" : `Import ${count("new")} new${duplicates === "add-source" && count("duplicate") ? ` + ${count("duplicate")} sources` : ""}`}
+            <Button type="button" size="sm" disabled={pending || (count("new") === 0 && (duplicates === "skip" || known === 0))} onClick={run}>
+              {pending ? "Importing…" : `Import ${count("new")} new${duplicates === "add-source" && known ? ` + ${known} ${known === 1 ? "source" : "sources"}` : ""}`}
             </Button>
           )}
         </div>
