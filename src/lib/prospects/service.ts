@@ -34,7 +34,7 @@ export type ProspectResult = { ok: true; message: string; written: string[]; act
 export type Invalidate = () => void;
 
 function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message.slice(0, 400) : "Something went wrong writing to the sheet.";
+  return err instanceof Error ? err.message.slice(0, 400) : "Something went wrong saving.";
 }
 
 /** The full record behind a row, plus its Activity history, newest first. */
@@ -77,7 +77,7 @@ export async function saveProspectRecord(
     if (written.includes("status")) await syncProspectDeal(dealCtx, { kind: k, id: rid, before, status: String(clean.status ?? "") });
     if (owner !== undefined) await pingNewOwners(dealCtx, by, k, [{ id: rid, before, owner }]);
     invalidate();
-    return { ok: true, written, message: `Saved to the sheet: ${written.join(", ")}.` };
+    return { ok: true, written, message: `Saved: ${written.join(", ")}.` };
   } catch (err) {
     return { ok: false, message: errorMessage(err) };
   }
@@ -123,7 +123,7 @@ export async function saveProspectRecords(
     }
     if (owners.length) await pingNewOwners(dealCtx, by, k, owners);
     if (ok) invalidate();
-    return { ok, failed, message: failed.length ? `${ok} saved; ${failed.length} failed: ${failed[0].message}` : `Saved ${ok} to the sheet.` };
+    return { ok, failed, message: failed.length ? `${ok} saved; ${failed.length} failed: ${failed[0].message}` : `Saved ${ok}.` };
   } catch (err) {
     return { ok: 0, failed: list.map((id) => ({ id, message: errorMessage(err) })), message: errorMessage(err) };
   }
@@ -227,7 +227,7 @@ export async function logProspectTouch(input: TouchInput, by: string, invalidate
       summary: storedSummary(t),
     });
     invalidate();
-    return { ok: true, written: [...written, `Activity ${activityId}`], activityId, message: `Saved to the sheet: ${written.join(", ")} · Activity ${activityId}.` };
+    return { ok: true, written: [...written, `Activity ${activityId}`], activityId, message: `Saved: ${written.join(", ")} · Activity ${activityId}.` };
   } catch (err) {
     return { ok: false, message: errorMessage(err) };
   }

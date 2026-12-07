@@ -106,7 +106,7 @@ export function ShareOutDialog({ rows, team, me, open, onOpenChange, onDone }: {
 
         <div className="flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center">
           <p className="flex-1 text-xs leading-relaxed text-muted-foreground">
-            {available.length === 0 ? "Nobody left to share out in this group." : `${total} of ${available.length.toLocaleString("en-IN")} will be assigned · written to the sheet`}
+            {available.length === 0 ? "Nobody left to share out in this group." : `${total} of ${available.length.toLocaleString("en-IN")} will be assigned · saved for everyone`}
           </p>
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>

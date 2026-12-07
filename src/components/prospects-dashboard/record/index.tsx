@@ -162,7 +162,7 @@ export function RecordPage({
             </Button>
           </div>
         ) : detail.data === null ? (
-          <p className="text-sm text-muted-foreground">This prospect is no longer in the sheet.</p>
+          <p className="text-sm text-muted-foreground">This prospect is no longer in the list.</p>
         ) : (
           <div aria-busy="true" aria-label="Loading the prospect" className="mx-auto flex w-full max-w-6xl flex-col gap-4">
             {!row && (

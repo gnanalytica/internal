@@ -193,7 +193,7 @@ export function Drafts({ ctx, r }: { ctx: Ctx; r: ProspectRecord }) {
           )}
         </div>
       </div>
-      <TextDialog ctx={ctx} col={ch.col} title={`${ch.label} draft`} description={`For ${r.name}. Saved to the sheet; research may rewrite it.`} value={text} initial={starter} open={editOpen} onOpenChange={setEditOpen} />
+      <TextDialog ctx={ctx} col={ch.col} title={`${ch.label} draft`} description={`For ${r.name}. Saved; research may rewrite it.`} value={text} initial={starter} open={editOpen} onOpenChange={setEditOpen} />
     </Section>
   );
 }

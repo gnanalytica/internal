@@ -39,7 +39,7 @@ export function SaidCell({ a, r, fb }: { a: ActivityEntry; r: ProspectRecord; fb
 
 export function ActivityTable({ items, limit, r, fb }: { items: ActivityEntry[]; limit?: number; r: ProspectRecord; fb: ProductFeedback }) {
   const shown = limit ? items.slice(0, limit) : items;
-  if (!shown.length) return <p className="rounded-lg border border-dashed px-4 py-5 text-[13px] text-muted-foreground">Nothing logged yet. Every call or message logged here lands in this table and in the sheet&apos;s Activity tab.</p>;
+  if (!shown.length) return <p className="rounded-lg border border-dashed px-4 py-5 text-[13px] text-muted-foreground">Nothing logged yet. Every call or message logged here lands in this table.</p>;
   return (
     <div className="overflow-x-auto rounded-lg border">
       <table className="w-full min-w-[640px] text-[13px]">
@@ -261,7 +261,7 @@ function Composer({ ctx, people }: { ctx: Ctx; people: Person[] }) {
       />
       <div className="flex items-center justify-between border-t px-2 py-1.5">
         <span className="text-[11px] text-muted-foreground">
-          <kbd className="rounded bg-muted px-1 py-0.5 font-mono">⌘↵</kbd> to send · saved to the sheet&apos;s notes
+          <kbd className="rounded bg-muted px-1 py-0.5 font-mono">⌘↵</kbd> to send · saved to the notes
         </span>
         <Button size="sm" className="h-7" onClick={submit} disabled={pending || !body.trim()}>
           {pending ? "Sending…" : "Comment"}

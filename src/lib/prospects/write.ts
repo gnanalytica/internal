@@ -1,5 +1,6 @@
 import "server-only";
 
+import { appendActivityDb, appendLinkedInLeadDb, prospectsStore, writeRecordsDb } from "./db-store";
 import { leadRow, nextLeadId, type NewLead } from "./linkedin";
 import { addTab, appendRows, formulaColumnsInRows, listTabs, readRange, readRanges, writeCells } from "./sheets-api";
 import { activityRow, colLetter, nextActivityId, planRowWrite, quoteTab, withAssignment, type CellPatch, type ChangeContext, type NewActivity } from "./plan";
@@ -18,6 +19,11 @@ export type WriteResult = {
 const ownerOf = (patch: CellPatch, written: string[]) => (written.includes("assigned") ? String(patch.assigned ?? "").trim() : undefined);
 
 /**
+ * With PROSPECTS_STORE=db each function here hands over to db-store.ts and
+ * the sheet is not touched.
+ */
+
+/**
  * Write cells on one row, found by its registration number at write time.
  *
  * Every read is fresh — the header (columns move), the ID column (rows get
@@ -27,6 +33,11 @@ const ownerOf = (patch: CellPatch, written: string[]) => (written.includes("assi
  */
 /** `change` says who is writing and when, for the notes an owner change leaves (see assignmentEffects). */
 export async function writeRecord(kind: ProspectKind, id: string, patch: CellPatch, change?: ChangeContext): Promise<WriteResult> {
+  if (prospectsStore() === "db") {
+    const [r] = await writeRecordsDb(kind, [id], patch, change);
+    if (!r.ok) throw new Error(r.message);
+    return { written: r.written, row: 0, before: r.before, ...(r.owner !== undefined ? { owner: r.owner } : {}) };
+  }
   const sheet = prospectsSheetId();
   const tab = TAB[kind];
   const { header, ids, col: idCol } = await readHeaderAndKeys(sheet, tab, ID_COLUMN[kind]);
@@ -72,6 +83,7 @@ export type BulkWriteResult = { id: string; ok: true; written: string[]; before:
  * are written.
  */
 export async function writeRecords(kind: ProspectKind, ids: string[], patch: CellPatch, change?: ChangeContext): Promise<BulkWriteResult[]> {
+  if (prospectsStore() === "db") return writeRecordsDb(kind, ids, patch, change);
   const sheet = prospectsSheetId();
   const tab = TAB[kind];
   const { header, ids: keys, col: idCol } = await readHeaderAndKeys(sheet, tab, ID_COLUMN[kind]);
@@ -120,6 +132,7 @@ export async function writeRecords(kind: ProspectKind, ids: string[], patch: Cel
 
 /** Append one row to Activity, with the next permanent activity_id. */
 export async function appendActivity(entry: NewActivity): Promise<string> {
+  if (prospectsStore() === "db") return appendActivityDb(entry);
   const sheet = prospectsSheetId();
   // A missing activity_id header falls back to column A, as before.
   const { header, ids: existing } = await readHeaderAndKeys(sheet, TAB.activity, "activity_id", 0);
@@ -133,6 +146,7 @@ export async function appendActivity(entry: NewActivity): Promise<string> {
  * tab (header only) the first time anyone adds one.
  */
 export async function appendLinkedInLead(lead: NewLead, by: string, todayIso: string): Promise<string> {
+  if (prospectsStore() === "db") return appendLinkedInLeadDb(lead, by, todayIso);
   const sheet = prospectsSheetId();
   const tab = TAB.linkedin;
   if (!(await listTabs(sheet)).some((t) => t.title === tab)) await addTab(sheet, tab, [...LINKEDIN_COLUMNS]);

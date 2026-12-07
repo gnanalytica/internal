@@ -2,6 +2,7 @@ import "server-only";
 
 import type { WorkspaceData } from "@/components/prospects-dashboard/workspace";
 import { getCurrentUser, getMembers } from "@/lib/data";
+import { prospectsStore } from "./db-store";
 import { loadProspectSnapshot } from "./read";
 import { prospectsSheetUrl } from "./schema";
 import { inFocus, todayIST, type ProspectRow } from "./stats";
@@ -19,6 +20,7 @@ export async function loadProspectsWorkspace(workspaceId: string, scope: "focus"
     readAt: snap.readAt,
     warnings: snap.warnings,
     sheetUrl: prospectsSheetUrl(),
+    sheetReadOnly: prospectsStore() === "db",
     me: (me.name || me.email || "").trim(),
     team: members.map((m) => (m.name || m.email || "").trim()).filter(Boolean),
     scope,

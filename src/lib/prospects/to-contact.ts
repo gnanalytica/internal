@@ -106,8 +106,14 @@ export function compact(v: unknown): unknown {
   return v;
 }
 
-/** One sheet row as a contact. `ownerId` is the member its `assigned` name matched, if any. */
-export function toContact(r: ProspectRecord, ownerId: string | null): ContactValues {
+/**
+ * One sheet row as a contact. `ownerId` is the member its `assigned` name
+ * matched, if any. With `row` (the row's cells by header name), `details` is
+ * `{ sheetKind, row }`: the row itself is kept, so the record can be rebuilt
+ * exactly (src/lib/prospects/contact-row.ts) once the database is the master
+ * copy. Without it, `details` is the record's own fields, compacted.
+ */
+export function toContact(r: ProspectRecord, ownerId: string | null, row?: Record<string, unknown>): ContactValues {
   const scores = r.scores.some((s) => s !== null) ? r.scores : [];
   const details = (compact({
     sheetKind: r.kind,
@@ -140,6 +146,8 @@ export function toContact(r: ProspectRecord, ownerId: string | null): ContactVal
     linkedin: r.kind === "linkedin" ? { headline: r.linkedin.headline, company: r.linkedin.company, howMet: r.linkedin.howMet } : undefined,
   }) ?? {}) as Record<string, unknown>;
   const sources = sourcesOf(r);
+  if (row) for (const k of Object.keys(details)) delete details[k];
+  if (row) Object.assign(details, { sheetKind: r.kind, row });
   return {
     kind: CONTACT_KIND_OF[r.kind],
     externalRef: prospectRef(r.kind, r.id),
