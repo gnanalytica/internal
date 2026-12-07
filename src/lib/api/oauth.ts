@@ -11,6 +11,7 @@ import { oauthCodes } from "@/db/schema";
 export {
   findClient,
   isValidCodeChallenge,
+  MCP_CLIENT_ID,
   MOBILE_CLIENT_ID,
   pkceMatches,
   redirectUriAllowed,
@@ -29,10 +30,10 @@ export {
  * workspace-scoped key it minted itself. Nothing sensitive is ever displayed,
  * pasted, or pinned in a settings screen where it can be leaked or go stale.
  *
- * There is no dynamic client registration: clients are configured out-of-band
- * via env. That is deliberate — this hub serves a small number of known
- * first-party integrations, and a registration endpoint would be a larger
- * attack surface than the problem warrants.
+ * Clients are configured in code and env, not registered at runtime. MCP
+ * clients expect a registration endpoint (RFC 7591), so /api/oauth/register
+ * exists, but it stores nothing: it checks the callbacks and hands back the one
+ * fixed MCP client. A caller cannot create a client or widen what one accepts.
  */
 
 /** Codes are short-lived: a redirect round-trip is seconds, not minutes. */

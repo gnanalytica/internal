@@ -23,11 +23,35 @@ export type OAuthClient = {
    * in, PKCE is mandatory, and the key acts with that member's own role.
    */
   type: "confidential" | "public";
+  /**
+   * Also accept any `http://` loopback callback (localhost, 127.0.0.1, [::1]) on
+   * any port and path. Desktop MCP clients such as Claude Code listen on a port
+   * they pick at sign-in time, so an exact list cannot name it in advance
+   * (RFC 8252 §7.3). Only a program on the user's own machine can receive a
+   * loopback redirect, so this does not hand a code to a remote party.
+   */
+  loopback?: boolean;
 };
 
 /** The mobile app. Public by nature: anything shipped in an APK can be read out of it. */
 export const MOBILE_CLIENT_ID = "internal-mobile";
 export const MOBILE_REDIRECT_URI = "internal://oauth";
+
+/**
+ * AI assistants connecting to the hosted MCP server at /api/mcp (Claude Code,
+ * Claude Desktop / claude.ai, Cursor, VS Code). One shared public client: each
+ * sign-in still mints a key for the member who approved it, so writes stay
+ * attributed to that person.
+ */
+export const MCP_CLIENT_ID = "internal-mcp";
+
+/** Hosted MCP clients' fixed callbacks. Desktop clients use loopback instead. */
+export const MCP_REDIRECT_URIS = [
+  "https://claude.ai/api/mcp/auth_callback",
+  "https://claude.com/api/mcp/auth_callback",
+  "cursor://anysphere.cursor-mcp/oauth/callback",
+  "https://vscode.dev/redirect",
+];
 
 /**
  * Registered clients, from env:
@@ -36,9 +60,9 @@ export const MOBILE_REDIRECT_URI = "internal://oauth";
  * Returns [] when unset — an unconfigured deployment exposes no authorization
  * surface at all, rather than a half-configured one that might accept a guess.
  *
- * There is no dynamic client registration on purpose: this hub serves a small
- * number of known first-party integrations, and a registration endpoint is a
- * much larger attack surface than the problem warrants.
+ * Clients are fixed here; nothing registers new ones at runtime. The
+ * registration endpoint that MCP clients call (/api/oauth/register) only ever
+ * returns the fixed MCP client below.
  */
 export function registeredClients(env: NodeJS.ProcessEnv = process.env): OAuthClient[] {
   const id = (env.OAUTH_CLIENT_STANDUP_ID ?? "").trim();
@@ -55,6 +79,19 @@ export function registeredClients(env: NodeJS.ProcessEnv = process.env): OAuthCl
     .map((u) => u.trim())
     .filter(Boolean);
   clients.push({ id: MOBILE_CLIENT_ID, secret: "", name: "Internal mobile app", redirectUris: [MOBILE_REDIRECT_URI, ...devRedirects], type: "public" });
+  // Extra fixed callbacks for MCP clients not listed above.
+  const mcpRedirects = (env.OAUTH_MCP_REDIRECT_URIS ?? "")
+    .split(",")
+    .map((u) => u.trim())
+    .filter(Boolean);
+  clients.push({
+    id: MCP_CLIENT_ID,
+    secret: "",
+    name: "AI assistant (MCP)",
+    redirectUris: [...MCP_REDIRECT_URIS, ...mcpRedirects],
+    type: "public",
+    loopback: true,
+  });
   return clients;
 }
 
@@ -75,7 +112,25 @@ export function findClient(
  * which hands the authorization code straight to an attacker.
  */
 export function redirectUriAllowed(client: OAuthClient, redirectUri: string): boolean {
-  return client.redirectUris.includes(redirectUri);
+  if (client.redirectUris.includes(redirectUri)) return true;
+  return client.loopback === true && isLoopbackRedirect(redirectUri);
+}
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * A plain-http callback to this machine. The HOST is matched exactly after
+ * parsing, never by prefix, so `http://localhost.evil.test` and
+ * `http://127.0.0.1@evil.test` (userinfo) are both refused.
+ */
+export function isLoopbackRedirect(redirectUri: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(redirectUri);
+  } catch {
+    return false;
+  }
+  return u.protocol === "http:" && LOOPBACK_HOSTS.has(u.hostname) && !u.username && !u.password && !u.hash;
 }
 
 /**
