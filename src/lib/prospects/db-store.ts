@@ -1,12 +1,14 @@
 import "server-only";
 
-import { and, asc, eq, inArray, isNotNull, like } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, like, sql } from "drizzle-orm";
+import { after } from "next/server";
 
 import { db } from "@/db";
 import { crmActivities, crmContacts, projects, users, workspaceMembers } from "@/db/schema";
 import { activityEntryOf, applyPatch, contactOfRow, linkedInRow, nextSequenceId, recordOfRow, rowOfContact } from "./contact-row";
 import { prospectRef } from "./deal-plan";
 import type { NewLead } from "./linkedin";
+import { mirrorToSheet } from "./mirror";
 import type { ActivityEntry, ProspectRecord, ProspectsWorkbook } from "./parse";
 import type { CellPatch, ChangeContext, NewActivity } from "./plan";
 import { PROSPECT_KINDS, PROSPECTS_PRODUCT_KEY, type ProspectKind } from "./schema";
@@ -16,7 +18,7 @@ import { kindOfRecordType, memberIdForName } from "./to-contact";
  * The database as the prospects' master copy: what write.ts and read.ts do
  * against the Google Sheet, against crm_contacts / crm_activities instead.
  * Chosen by PROSPECTS_STORE=db (see `prospectsStore`); the sheet stays a
- * read-only copy, refreshed by src/db/mirror-prospects.ts.
+ * read-only copy, refreshed after every save (mirrorSoon) and daily.
  *
  * Each contact's sheet row lives in `details.row` and every change runs the
  * sheet's own rules on it (contact-row.ts), so the records, the history and
@@ -33,6 +35,21 @@ export type Store = "sheet" | "db";
 /** Where prospects are read from and written to. The sheet unless PROSPECTS_STORE=db. */
 export function prospectsStore(): Store {
   return process.env.PROSPECTS_STORE === "db" ? "db" : "sheet";
+}
+
+/**
+ * After the response, copy what a save changed into the read-only sheet, so
+ * it never lags the app by more than a few seconds. Best-effort: the save has
+ * landed either way, and the daily mirror (/api/cron/prospects-mirror) picks
+ * up anything this missed.
+ */
+function mirrorSoon(refs: string[]): void {
+  if (!refs.length) return;
+  after(() =>
+    mirrorToSheet({ apply: true, refs }).catch((err) => {
+      console.error("[prospects] sheet mirror failed", err);
+    }),
+  );
 }
 
 let workspaceCache: string | null = null;
@@ -166,7 +183,9 @@ async function saveRow(kind: ProspectKind, c: Loaded, row: Record<string, unknow
       notes: v.notes,
       updatedAt: now,
     })
-    .where(and(eq(crmContacts.id, c.id), eq(crmContacts.updatedAt, c.updatedAt)))
+    // Postgres keeps microseconds and a JS Date only milliseconds, so compare at
+    // millisecond precision; a plain eq would never match a row stamped by now().
+    .where(and(eq(crmContacts.id, c.id), sql`date_trunc('milliseconds', ${crmContacts.updatedAt}) = ${c.updatedAt.toISOString()}::timestamptz`))
     .returning({ id: crmContacts.id });
   return done.length === 1;
 }
@@ -201,6 +220,7 @@ export async function writeRecordsDb(kind: ProspectKind, ids: string[], patch: C
     pending = retry;
   }
   for (const id of pending) results.push({ id, ok: false, message: `${id} kept changing while saving; reload and try again.` });
+  mirrorSoon(results.filter((r) => r.ok).map((r) => prospectRef(kind, r.id)));
   return results;
 }
 
@@ -251,6 +271,7 @@ export async function appendActivityDb(entry: NewActivity): Promise<string> {
       actorName: actorId ? null : entry.by || null,
       externalRef: `activity:${id}`,
     });
+    mirrorSoon([`activity:${id}`]);
     return id;
   });
 }
@@ -263,6 +284,7 @@ export async function appendLinkedInLeadDb(lead: NewLead, by: string, todayIso: 
     const v = contactOfRow("linkedin", linkedInRow(id, lead, by, todayIso), members);
     if (!v) throw new Error("The new lead has no id.");
     await db.insert(crmContacts).values({ ...v, workspaceId, entity: "India", details: { ...v.details, appEditedAt: new Date().toISOString() } });
+    mirrorSoon([prospectRef("linkedin", id)]);
     return id;
   });
 }

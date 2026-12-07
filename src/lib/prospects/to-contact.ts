@@ -195,11 +195,25 @@ export type TouchValues = {
   createdAt: string;
 };
 
+/**
+ * When a touch was logged, as epoch ms. The sheet writes "dd-mm-yyyy HH:MM"
+ * in India time (nowIST); Date.parse would read that month-first, or not at
+ * all, so it is read by hand. Anything else falls back to the parsed date at
+ * midnight IST. NaN when there is neither.
+ */
+export function loggedAtMs(loggedAt: string, date: string | null): number {
+  const m = /^(\d{1,2})-(\d{1,2})-(\d{4})(?:[ T](\d{1,2}):(\d{2}))?/.exec(loggedAt.trim());
+  if (m) return Date.UTC(+m[3], +m[2] - 1, +m[1], +(m[4] ?? 0), +(m[5] ?? 0)) - 5.5 * 3600_000;
+  const iso = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})/.exec(loggedAt.trim());
+  if (iso) return Date.UTC(+iso[1], +iso[2] - 1, +iso[3], +iso[4], +iso[5]) - 5.5 * 3600_000;
+  return date ? Date.parse(`${date}T00:00:00+05:30`) : NaN;
+}
+
 /** One Activity row as a touch on its contact; null when it names no record we can find. */
 export function toTouch(a: ActivityEntry): TouchValues | null {
   const kind = kindOfRecordType(a.recordType);
   if (!kind || !a.registrationNo.trim() || !a.id.trim()) return null;
-  const created = Date.parse(a.loggedAt) || (a.date ? Date.parse(`${a.date}T00:00:00+05:30`) : NaN);
+  const created = loggedAtMs(a.loggedAt, a.date);
   if (!Number.isFinite(created)) return null;
   const type = a.channel === "Call" ? "call" : a.channel === "Email" ? "email" : a.channel === "Meeting" ? "meeting" : "note";
   return {

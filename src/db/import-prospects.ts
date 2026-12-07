@@ -165,7 +165,25 @@ async function main() {
       externalRef: t.externalRef,
       createdAt: new Date(t.createdAt),
     }));
-    await db.insert(crmActivities).values(rows).onConflictDoNothing({ target: [crmActivities.workspaceId, crmActivities.externalRef] });
+    // Update, not skip: the first import (2026-12-07) read dd-mm-yyyy times month-first; this sets them right.
+    await db
+      .insert(crmActivities)
+      .values(rows)
+      .onConflictDoUpdate({
+        target: [crmActivities.workspaceId, crmActivities.externalRef],
+        set: {
+          body: sql`excluded.body`,
+          type: sql`excluded.type`,
+          channel: sql`excluded.channel`,
+          direction: sql`excluded.direction`,
+          outcome: sql`excluded.outcome`,
+          durationMin: sql`excluded.duration_min`,
+          stageAfter: sql`excluded.stage_after`,
+          actorId: sql`excluded.actor_id`,
+          actorName: sql`excluded.actor_name`,
+          createdAt: sql`excluded.created_at`,
+        },
+      });
     console.log(`Touches ${Math.min(i + BATCH, linked.length)}/${linked.length}`);
   }
 
