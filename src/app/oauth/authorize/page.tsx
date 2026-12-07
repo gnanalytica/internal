@@ -1,7 +1,7 @@
 import Link from "next/link";
 
 import { getCurrentUser, getMyWorkspaces } from "@/lib/data";
-import { findClient, isValidCodeChallenge, redirectUriAllowed } from "@/lib/api/oauth";
+import { findClient, isValidCodeChallenge, MCP_CLIENT_ID, redirectUriAllowed } from "@/lib/api/oauth";
 
 import { approveConnection } from "./actions";
 
@@ -74,15 +74,38 @@ export default async function AuthorizePage({
   const admined = mine.filter((w) => w.role === "admin");
 
   if (client.type === "public") {
+    const isMcp = client.id === MCP_CLIENT_ID;
+    // Show where the code is going: an AI assistant can be any program, so the
+    // member should see which one is about to receive access.
+    const destination = isMcp ? describeDestination(redirectUri) : "";
     return (
-      <Shell title="Sign in to the Internal app">
-        <p className="text-sm text-neutral-600 dark:text-neutral-400">
-          The Internal app on your phone is asking to sign in as <strong>{me.email}</strong>. It
-          will be able to see and change everything you can in the workspace — no more.
-        </p>
-        <p className="mt-3 text-xs text-neutral-500">
-          Signing out in the app ends this access. An admin can also end it from Settings → API.
-        </p>
+      <Shell title={isMcp ? "Connect an AI assistant" : "Sign in to the Internal app"}>
+        {isMcp ? (
+          <>
+            <p className="text-sm text-neutral-600 dark:text-neutral-400">
+              An AI assistant (Claude, Cursor or another MCP client) is asking to act as{" "}
+              <strong>{me.email}</strong>. It will be able to see and change everything you can in
+              the workspace — no more — and every change it makes is shown as yours.
+            </p>
+            <p className="mt-3 text-sm text-neutral-600 dark:text-neutral-400">
+              Access goes to: <strong>{destination}</strong>
+            </p>
+            <p className="mt-3 text-xs text-neutral-500">
+              Only continue if you just started this from your AI assistant. You can end this access
+              any time from Settings → API &amp; MCP.
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="text-sm text-neutral-600 dark:text-neutral-400">
+              The Internal app on your phone is asking to sign in as <strong>{me.email}</strong>. It
+              will be able to see and change everything you can in the workspace — no more.
+            </p>
+            <p className="mt-3 text-xs text-neutral-500">
+              Signing out in the app ends this access. An admin can also end it from Settings → API.
+            </p>
+          </>
+        )}
         <form action={approveConnection} className="mt-6 flex flex-col gap-3">
           <input type="hidden" name="client_id" value={clientId} />
           <input type="hidden" name="redirect_uri" value={redirectUri} />
@@ -110,7 +133,7 @@ export default async function AuthorizePage({
             type="submit"
             className="rounded-md bg-neutral-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-neutral-800 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200"
           >
-            Continue to the app
+            {isMcp ? "Allow access" : "Continue to the app"}
           </button>
         </form>
       </Shell>
@@ -190,6 +213,18 @@ export default async function AuthorizePage({
       </form>
     </Shell>
   );
+}
+
+/** A human label for where an MCP sign-in's code is sent. */
+function describeDestination(redirectUri: string): string {
+  try {
+    const u = new URL(redirectUri);
+    if (u.protocol === "http:") return "a program on this computer";
+    if (u.protocol === "https:") return u.host;
+    return u.protocol.replace(/:$/, "") + " app";
+  } catch {
+    return redirectUri;
+  }
 }
 
 function Shell({ title, children }: { title: string; children: React.ReactNode }) {

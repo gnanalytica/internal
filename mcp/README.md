@@ -7,6 +7,46 @@ same auth and behaviour.
 
 ## Setup
 
+### Hosted (recommended): one command, sign in with your browser
+
+The app serves the MCP server itself at `/api/mcp`. Nothing to clone, no key
+to copy.
+
+**Claude Code**
+
+```bash
+claude mcp add --transport http internal https://internal.gnanalytica.com/api/mcp
+```
+
+Then run `/mcp` in Claude Code, pick **internal → Authenticate**, sign in and
+click **Allow access**.
+
+**Claude Desktop / claude.ai**: Settings → Connectors → Add custom connector →
+URL `https://internal.gnanalytica.com/api/mcp`.
+
+**Cursor** (`~/.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "internal": { "url": "https://internal.gnanalytica.com/api/mcp" }
+  }
+}
+```
+
+Any member can connect, not only admins. The assistant acts with that
+member's own role, and each sign-in shows up in **Settings → API & MCP** as
+"AI assistant (MCP)", where it can be revoked.
+
+How it works: an anonymous call to `/api/mcp` gets a 401 pointing at
+`/.well-known/oauth-protected-resource`, which leads the client to the
+`/.well-known/oauth-authorization-server` metadata, `/api/oauth/register`
+and the normal `/oauth/authorize` consent page (PKCE). The token it receives
+is an ordinary workspace API key, so a key made in Settings also works as a
+`Authorization: Bearer` header.
+
+### Local (stdio)
+
 Not published to npm — this is internal tooling, and `package.json` is marked
 `private` so it cannot be published by accident. Install it from a clone of
 this repo.
@@ -19,18 +59,13 @@ cd internal/mcp && pnpm install
 Then get an API key from the app: **Settings → API & MCP → Create key**
 (admins), and point your client at the absolute path.
 
-### Claude Code
+#### Claude Code
 
 ```bash
-claude mcp add internal \
-  --env INTERNAL_API_KEY=int_your_key_here \
-  --env INTERNAL_API_URL=https://internal.gnanalytica.com/api/v1 \
-  -- node /absolute/path/to/internal/mcp/server.mjs
+claude mcp add internal   --env INTERNAL_API_KEY=int_your_key_here   --env INTERNAL_API_URL=https://internal.gnanalytica.com/api/v1   -- node /absolute/path/to/internal/mcp/server.mjs
 ```
 
-### Claude Desktop / Cursor
-
-Claude Desktop config, or Cursor's `~/.cursor/mcp.json`:
+#### Claude Desktop / Cursor
 
 ```json
 {
@@ -50,6 +85,9 @@ Claude Desktop config, or Cursor's `~/.cursor/mcp.json`:
 Each person should use their own key: every write is attributed to the member
 who created the key, so a shared key makes every agent edit look like it came
 from one person.
+
+The tools live in `tools.mjs` and are shared by both: `server.mjs` (stdio) and
+`src/app/api/mcp/route.ts` (hosted).
 
 ## Tools
 
