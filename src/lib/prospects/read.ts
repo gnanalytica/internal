@@ -2,6 +2,7 @@ import "server-only";
 
 import { cacheLife, cacheTag } from "next/cache";
 
+import { prospectsStore, readWorkbookFromDb } from "./db-store";
 import { isGoogleConfigured } from "./google-auth";
 import { listTabs, readTabs } from "./sheets-api";
 import { parseWorkbook, type ProspectsWorkbook } from "./parse";
@@ -46,6 +47,8 @@ export async function loadProspectSnapshot(): Promise<ProspectsSnapshot> {
 }
 
 async function readWorkbook(): Promise<ProspectsWorkbook> {
+  // PROSPECTS_STORE=db: the database is the master copy and the sheet only a copy of it.
+  if (prospectsStore() === "db") return readWorkbookFromDb();
   if (!isGoogleConfigured()) {
     return { valuers: [], firms: [], rvos: [], panels: [], banks: [], linkedin: [], activity: [], warnings: ["Google service account is not configured (GOOGLE_SA_EMAIL / GOOGLE_SA_PRIVATE_KEY)."], readAt: new Date().toISOString() };
   }

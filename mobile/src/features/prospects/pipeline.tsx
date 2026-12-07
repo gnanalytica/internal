@@ -81,7 +81,7 @@ export function PipelineView({ kind, scope, header, onMore }: { kind: ProspectKi
               <FilterButton label={ownerLabel} active={owner !== ""} onPress={() => setOwnerSheet(true)} />
             </ChipRow>
             <Text variant="small" tone="muted" style={{ paddingHorizontal: space.lg }}>
-              Overdue first, then highest score. Tap the status on a row to move it — the change is written to the sheet.
+              Overdue first, then highest score. Tap the status on a row to move it — the change is saved.
             </Text>
           </View>
         }

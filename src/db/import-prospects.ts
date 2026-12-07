@@ -5,6 +5,7 @@ import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { db } from "./index";
 import { crmActivities, crmContacts, deals, projects, users, workspaceMembers } from "./schema";
 import { parseWorkbook } from "../lib/prospects/parse";
+import { rowsById } from "../lib/prospects/contact-row";
 import { listTabs, readTabs } from "../lib/prospects/sheets-api";
 import { PROSPECT_KINDS, PROSPECTS_PRODUCT_KEY, prospectsSheetId, TAB } from "../lib/prospects/schema";
 import { likelySame, memberIdForName, mergeSamePerson, toContact, toTouch } from "../lib/prospects/to-contact";
@@ -25,8 +26,15 @@ import { likelySame, memberIdForName, mergeSamePerson, toContact, toTouch } from
  *     pnpm tsx --env-file=.env.local src/db/import-prospects.ts --apply    # write
  *
  * Needs src/db/add-prospect-contacts.ts to have run first (for --apply).
+ *
+ * Each contact keeps its whole row (details.row), which is what the app reads
+ * once PROSPECTS_STORE=db. From then on the database is the master copy: a
+ * contact changed in the app carries details.appEditedAt, and --apply refuses
+ * to run over those unless --overwrite-app-edits says to (the sheet's version
+ * would replace the app's).
  */
 const APPLY = process.argv.includes("--apply");
+const OVERWRITE_APP_EDITS = process.argv.includes("--overwrite-app-edits");
 const BATCH = 200;
 
 async function main() {
@@ -47,14 +55,16 @@ async function main() {
   // LinkedIn Leads only exists once someone has added a lead; read what is there.
   const present = new Set((await listTabs(prospectsSheetId())).map((t) => t.title));
   const titles = [...PROSPECT_KINDS.map((k) => TAB[k]), TAB.activity].filter((t) => present.has(t));
-  const wb = parseWorkbook(await readTabs(prospectsSheetId(), titles), new Date().toISOString());
+  const tabs = await readTabs(prospectsSheetId(), titles);
+  const wb = parseWorkbook(tabs, new Date().toISOString());
+  const rowsOf = new Map(PROSPECT_KINDS.map((k) => [k, rowsById(k, tabs.get(TAB[k]) ?? [])]));
   const records = [...wb.valuers, ...wb.firms, ...wb.rvos, ...wb.panels, ...wb.banks, ...wb.linkedin];
 
   const unmatchedOwners = new Map<string, number>();
   const rows = records.map((r) => {
     const ownerId = memberIdForName(r.assigned, members);
     if (r.assigned.trim() && !ownerId) unmatchedOwners.set(r.assigned.trim(), (unmatchedOwners.get(r.assigned.trim()) ?? 0) + 1);
-    return toContact(r, ownerId);
+    return toContact(r, ownerId, rowsOf.get(r.kind)?.get(r.id));
   });
   // One valuer registered in several asset classes is one person: one contact.
   const { contacts, aliases, merged } = mergeSamePerson(rows);
@@ -85,6 +95,14 @@ async function main() {
   if (!APPLY) {
     console.log("\nDry run: nothing written. Run again with --apply to write.");
     return;
+  }
+
+  const [edited] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(crmContacts)
+    .where(and(eq(crmContacts.workspaceId, workspaceId), sql`${crmContacts.details} ? 'appEditedAt'`));
+  if (edited.n && !OVERWRITE_APP_EDITS) {
+    throw new Error(`${edited.n} prospects were changed in the app since the last import; the database is the master copy now. Re-run with --overwrite-app-edits only if the sheet should win.`);
   }
 
   for (let i = 0; i < contacts.length; i += BATCH) {
@@ -147,7 +165,25 @@ async function main() {
       externalRef: t.externalRef,
       createdAt: new Date(t.createdAt),
     }));
-    await db.insert(crmActivities).values(rows).onConflictDoNothing({ target: [crmActivities.workspaceId, crmActivities.externalRef] });
+    // Update, not skip: the first import (2026-12-07) read dd-mm-yyyy times month-first; this sets them right.
+    await db
+      .insert(crmActivities)
+      .values(rows)
+      .onConflictDoUpdate({
+        target: [crmActivities.workspaceId, crmActivities.externalRef],
+        set: {
+          body: sql`excluded.body`,
+          type: sql`excluded.type`,
+          channel: sql`excluded.channel`,
+          direction: sql`excluded.direction`,
+          outcome: sql`excluded.outcome`,
+          durationMin: sql`excluded.duration_min`,
+          stageAfter: sql`excluded.stage_after`,
+          actorId: sql`excluded.actor_id`,
+          actorName: sql`excluded.actor_name`,
+          createdAt: sql`excluded.created_at`,
+        },
+      });
     console.log(`Touches ${Math.min(i + BATCH, linked.length)}/${linked.length}`);
   }
 

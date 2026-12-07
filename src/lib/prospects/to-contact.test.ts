@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ActivityEntry, ProspectRecord } from "./parse";
-import { compact, kindOfRecordType, lifecycleOf, likelySame, memberIdForName, mergeSamePerson, sourcesOf, toContact, toTouch } from "./to-contact";
+import { compact, kindOfRecordType, loggedAtMs, lifecycleOf, likelySame, memberIdForName, mergeSamePerson, sourcesOf, toContact, toTouch } from "./to-contact";
 
 const blank: ProspectRecord = {
   kind: "valuer",
@@ -165,6 +165,12 @@ describe("toTouch", () => {
   it("reads record types in any case and maps WhatsApp to a note", () => {
     expect(kindOfRecordType("bank CONTACT")).toBe("bank");
     expect(toTouch(touch({ channel: "WhatsApp" }))?.type).toBe("note");
+  });
+  it("reads the sheet's dd-mm-yyyy HH:MM as India time, day first", () => {
+    expect(new Date(loggedAtMs("01-12-2026 05:11", "2026-12-01")).toISOString()).toBe("2026-11-30T23:41:00.000Z");
+    expect(new Date(loggedAtMs("25-11-2026 18:30", null)).toISOString()).toBe("2026-11-25T13:00:00.000Z");
+    expect(new Date(loggedAtMs("garbage", "2026-11-25")).toISOString()).toBe("2026-11-24T18:30:00.000Z");
+    expect(loggedAtMs("", null)).toBeNaN();
   });
   it("skips rows that name no record or no time", () => {
     expect(toTouch(touch({ recordType: "Partner" }))).toBeNull();
