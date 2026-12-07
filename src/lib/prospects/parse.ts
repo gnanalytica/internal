@@ -54,6 +54,8 @@ export type ProspectRecord = {
   bank: { institution: string; type: string; office: string; department: string; contactPerson: string; designation: string; empanelmentPage: string; empanelmentWindow: string; howToReach: string };
   /** LinkedIn Leads: the profile and how they came to us. */
   linkedin: { url: string; headline: string; company: string; howMet: string; addedBy: string; addedOn: string | null };
+  /** Where we found them, oldest first, when the database is the master copy (crm_contacts.sources). */
+  sources?: { source: string; detail?: string; addedBy?: string; addedOn?: string }[];
 };
 
 export type ActivityEntry = {

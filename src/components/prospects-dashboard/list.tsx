@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowUp, CalendarClock, ChevronDown, Download, Mail, MessageCircle, NotebookPen, Phone, Plus, SlidersHorizontal, UserRound, X } from "lucide-react";
+import { ArrowDown, ArrowUp, CalendarClock, ChevronDown, Download, Mail, MessageCircle, NotebookPen, Phone, Plus, SlidersHorizontal, Upload, UserRound, X } from "lucide-react";
 import { useMemo, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 
@@ -14,7 +14,8 @@ import { mailtoHref, telHref, whatsappHref } from "@/lib/prospects/contact";
 import { KIND_LABEL, PROSPECT_KINDS, STAGES, type ProspectKind } from "@/lib/prospects/schema";
 import { SAVED_VIEWS, type ProspectRow } from "@/lib/prospects/stats";
 import { cn } from "@/lib/utils";
-import { AddLeadDialog } from "./add-lead-dialog";
+import { AddProspectDialog } from "./add-prospect-dialog";
+import { ImportDialog } from "./import-dialog";
 import { DatePicker, DueChip, FilterMenu, KindDot, LayoutSwitch, LinkedInGlyph, Owner, OwnerPicker, StageDot, StagePill, type ProspectLayout } from "./bits";
 import { rowKey as keyOf, usePatchRows, useRowSave } from "./optimistic";
 import { applyFilters, FilterBar, type Filters } from "./pipeline";
@@ -121,6 +122,7 @@ export function ListView({
   onLog: (r: ProspectRow, o?: LogOpts) => void;
 }) {
   const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);
   const patchRows = usePatchRows();
   const { save: saveRow } = useRowSave();
   const { move, dialog: stageDialog } = useStageMove(() => {});
@@ -223,21 +225,26 @@ export function ListView({
           </button>
         ))}
       </div>
+        <Button variant="outline" size="sm" className="shrink-0 gap-1.5" onClick={() => setImporting(true)}>
+          <Upload className="size-3.5" />
+          <span className="max-sm:sr-only">Import</span>
+        </Button>
         <Button variant="outline" size="sm" className="shrink-0 gap-1.5" onClick={() => setAdding(true)}>
           <Plus className="size-3.5" />
-          <span className="max-sm:sr-only">Add LinkedIn lead</span>
-          <LinkedInGlyph className="size-3.5 text-[#0a66c2] sm:hidden" />
+          <span className="max-sm:sr-only">Add prospect</span>
         </Button>
       </div>
-      <AddLeadDialog
+      <AddProspectDialog
         open={adding}
         onOpenChange={setAdding}
-        onAdded={(id) => {
-          setKind("linkedin");
-          onOpenRecord({ kind: "linkedin", id });
+        defaultKind={kind || "linkedin"}
+        onAdded={(r) => {
+          setKind(r.kind);
+          onOpenRecord(r);
         }}
         onOpenExisting={onOpenRecord}
       />
+      <ImportDialog open={importing} onOpenChange={setImporting} onDone={(k) => setKind(k)} />
 
       {kind === "linkedin" && counts.linkedin === 0 && (
         <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed px-6 py-12 text-center">
@@ -245,8 +252,8 @@ export function ListView({
             <LinkedInGlyph className="size-5" />
           </span>
           <div className="flex flex-col gap-1">
-            <p className="font-medium">No LinkedIn leads yet</p>
-            <p className="max-w-sm text-sm text-muted-foreground">When someone messages you, comments on a post or accepts a request on LinkedIn, add them here. They get the same pipeline, follow-ups and touch logging as everyone else.</p>
+            <p className="font-medium">No leads yet</p>
+            <p className="max-w-sm text-sm text-muted-foreground">People who came in from LinkedIn, a referral, an event or the website, who aren&apos;t on a register. They get the same pipeline, follow-ups and touch logging as everyone else.</p>
           </div>
           <Button size="sm" className="gap-1.5" onClick={() => setAdding(true)}>
             <Plus className="size-3.5" /> Add the first one

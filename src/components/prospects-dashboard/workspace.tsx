@@ -332,7 +332,7 @@ export function ProspectsWorkspace({ data, deals, customers }: { data: Workspace
             })}
             <TabIndicator activeKey={current} />
           </nav>
-          <button type="button" onClick={refresh} disabled={refreshing} title="The page re-reads the sheet at most a minute after any change. Click to re-read it now." className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground max-sm:hidden">
+          <button type="button" onClick={refresh} disabled={refreshing} title={data.sheetReadOnly ? "Your own changes show at once; others' within a minute. Click to refresh now." : "The page re-reads the sheet at most a minute after any change. Click to re-read it now."} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground max-sm:hidden">
             {refreshing ? <RefreshCw className="size-3 animate-spin" /> : <span aria-hidden className="size-1.5 rounded-full bg-emerald-500" />}
             <span className="max-lg:hidden">Synced ·</span> {readTime(data.readAt)}
           </button>

@@ -50,7 +50,7 @@ export const KIND_LABEL: Record<ProspectKind, { one: string; many: string }> = {
   rvo: { one: "RVO", many: "RVOs" },
   panel: { one: "Bank panel valuer", many: "Panel valuers" },
   bank: { one: "Bank contact", many: "Bank contacts" },
-  linkedin: { one: "LinkedIn lead", many: "LinkedIn" },
+  linkedin: { one: "Lead", many: "Leads" },
 };
 
 /** Tabs with no scoring or research-fact columns; the score band and facts meter don't apply. */

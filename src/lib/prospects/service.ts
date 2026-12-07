@@ -1,11 +1,17 @@
 import "server-only";
 
+import { z } from "zod";
+
+import { findMatches, newProspectSchema, newRow, normalizeRegId, problemWith, REGISTER_ID, sourceEntry, sourceNote, sourceText, type Match, type NewProspect, type NewProspectInput } from "./add";
+import { recordOfRow } from "./contact-row";
+import { addSourceDb, insertProspectsDb, prospectsStore } from "./db-store";
 import { syncProspectDeal, type DealContext } from "./deals";
+import { SOURCES, type SourceId } from "./to-contact";
 import type { ActivityEntry, ProspectRecord } from "./parse";
 import { recordsOf } from "./parse";
 import { loadWorkbook } from "./read";
 import { relatedRecords, type Related } from "./related";
-import { PROSPECT_KINDS, RECORD_TYPE, WRITABLE, type ProspectKind } from "./schema";
+import { ID_COLUMN, PROSPECT_KINDS, RECORD_TYPE, WRITABLE, type ProspectKind } from "./schema";
 import { todayIST } from "./stats";
 import { firstName, idSchema, kindSchema, nowIST, patchSchema, storedSummary, touchNote, touchPatch, touchSchema, type TouchInput } from "./touch";
 import { duplicateMessage, findDuplicates, newLeadSchema, type DuplicateMatch, type NewLeadInput } from "./linkedin";
@@ -253,6 +259,149 @@ export async function addLinkedInLead(input: NewLeadInput, by: string, invalidat
     const id = await appendLinkedInLead(lead, by, todayIST());
     invalidate();
     return { ok: true, id, message: `Added ${lead.name} as ${id}.` };
+  } catch (err) {
+    return { ok: false, message: errorMessage(err) };
+  }
+}
+
+// ---- Adding prospects (database as master copy only) ----
+
+export type AddProspectResult = { ok: true; kind: ProspectKind; id: string; message: string } | { ok: false; message: string; matches?: Match[] };
+
+const NEEDS_DB = "Adding prospects here needs the database as the master copy (PROSPECTS_STORE=db).";
+
+/**
+ * Add one prospect of any kind, from any source. Refuses with the people it
+ * looks like (see findMatches) unless `force`; never a second record with the
+ * same registration number, whatever `force` says.
+ */
+export async function addProspect(input: NewProspectInput & { force?: boolean }, by: string, invalidate: Invalidate): Promise<AddProspectResult> {
+  if (prospectsStore() !== "db") return { ok: false, message: NEEDS_DB };
+  const parsed = newProspectSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, message: parsed.error.issues[0]?.message ?? "Check the form." };
+  const p = { ...parsed.data, assigned: firstName(parsed.data.assigned || by) };
+  const problem = problemWith(p);
+  if (problem) return { ok: false, message: problem };
+  try {
+    const wb = await loadWorkbook();
+    const matches = findMatches(p, PROSPECT_KINDS.flatMap((k) => recordsOf(wb, k)));
+    if (matches.some((m) => m.sameId)) return { ok: false, message: `${normalizeRegId(p.regId)} is already in the list; add this source to it instead.`, matches };
+    if (matches.length && !input.force) return { ok: false, message: "This looks like someone we already have.", matches: matches.slice(0, 5) };
+    const today = todayIST();
+    const by1 = firstName(by);
+    const [id] = await insertProspectsDb(p.kind, [{ id: REGISTER_ID[p.kind] ? normalizeRegId(p.regId) : null, row: (id, cols) => newRow(p, id, cols, by1, today), sources: [sourceEntry(p.source, p.sourceDetail, by1, today)] }]);
+    if (!id) return { ok: false, message: `${normalizeRegId(p.regId)} was added by someone else just now.` };
+    invalidate();
+    return { ok: true, kind: p.kind, id, message: `Added ${p.name || p.organisation} as ${id}.` };
+  } catch (err) {
+    return { ok: false, message: errorMessage(err) };
+  }
+}
+
+/** Record that someone we already have came in again, from another source. */
+export async function addProspectSource(kind: ProspectKind, id: string, source: SourceId, detail: string, by: string, invalidate: Invalidate): Promise<ProspectResult> {
+  if (prospectsStore() !== "db") return { ok: false, message: NEEDS_DB };
+  const k = kindSchema.parse(kind);
+  const s = z.enum(SOURCES).parse(source);
+  const d = detail.trim().slice(0, 300);
+  try {
+    const today = todayIST();
+    const by1 = firstName(by);
+    await addSourceDb(k, idSchema.parse(id), sourceEntry(s, d, by1, today), sourceNote(today, by1, s, d, true));
+    invalidate();
+    return { ok: true, written: ["sources", "notes"], message: `Added ${sourceText(s, d)} to ${id}.` };
+  } catch (err) {
+    return { ok: false, message: errorMessage(err) };
+  }
+}
+
+/** The most rows one import call takes; the dialog sends bigger files in parts. */
+export const IMPORT_LIMIT = 500;
+
+export type ImportRowCheck = { row: number; status: "new" } | { row: number; status: "invalid"; message: string } | { row: number; status: "duplicate"; match: Match; sameId: boolean };
+
+/**
+ * What an import would do with each row: add it, or not (with why), or find
+ * it is someone we have. Rows repeating an earlier row of the same file count
+ * as duplicates of that row.
+ */
+function checkRows(rows: NewProspectInput[], records: ProspectRecord[], by: string): { checks: ImportRowCheck[]; parsed: (NewProspect | null)[] } {
+  const parsed: (NewProspect | null)[] = [];
+  const checks: ImportRowCheck[] = [];
+  const earlier: ProspectRecord[] = [];
+  rows.forEach((input, row) => {
+    const r = newProspectSchema.safeParse(input);
+    const p = r.success ? { ...r.data, assigned: firstName(r.data.assigned || by) } : null;
+    const problem = !r.success ? (r.error.issues[0]?.message ?? "Not readable.") : problemWith(p!);
+    if (problem || !p) {
+      parsed.push(null);
+      checks.push({ row, status: "invalid", message: problem ?? "Not readable." });
+      return;
+    }
+    const match = findMatches(p, records)[0] ?? findMatches(p, earlier)[0];
+    parsed.push(p);
+    if (match) checks.push({ row, status: "duplicate", match, sameId: Boolean(match.sameId) });
+    else checks.push({ row, status: "new" });
+    // Later rows are checked against this one too, as if it were already added.
+    // Only the columns the check looks at; the ID column so it reads as a record at all.
+    const cols = [ID_COLUMN[p.kind], "name", "city", "phone", "email", "institution", "contact_person"];
+    const pseudo = recordOfRow(p.kind, newRow(p, REGISTER_ID[p.kind] ? normalizeRegId(p.regId) : `row ${row + 1}`, cols, "", "2000-01-01"));
+    if (pseudo) earlier.push({ ...pseudo, kind: p.kind, id: pseudo.id });
+  });
+  return { checks, parsed };
+}
+
+export async function previewProspectImport(rows: NewProspectInput[], by: string): Promise<{ ok: true; checks: ImportRowCheck[] } | { ok: false; message: string }> {
+  if (prospectsStore() !== "db") return { ok: false, message: NEEDS_DB };
+  if (rows.length > IMPORT_LIMIT) return { ok: false, message: `At most ${IMPORT_LIMIT} rows at a time.` };
+  try {
+    const wb = await loadWorkbook();
+    return { ok: true, checks: checkRows(rows, PROSPECT_KINDS.flatMap((k) => recordsOf(wb, k)), by).checks };
+  } catch (err) {
+    return { ok: false, message: errorMessage(err) };
+  }
+}
+
+export type ImportResult = { ok: true; added: number; sourcesAdded: number; skipped: number; invalid: number; message: string } | { ok: false; message: string };
+
+/**
+ * Add the rows that are new; for rows that are someone we have, add this
+ * source to them (`duplicates: "add-source"`) or leave them (`"skip"`).
+ * Invalid rows are left out. All rows of one call are one kind.
+ */
+export async function importProspects(rows: NewProspectInput[], duplicates: "skip" | "add-source", by: string, invalidate: Invalidate): Promise<ImportResult> {
+  if (prospectsStore() !== "db") return { ok: false, message: NEEDS_DB };
+  if (rows.length > IMPORT_LIMIT) return { ok: false, message: `At most ${IMPORT_LIMIT} rows at a time.` };
+  if (new Set(rows.map((r) => r.kind)).size > 1) return { ok: false, message: "One kind of prospect per import." };
+  try {
+    const wb = await loadWorkbook();
+    const { checks, parsed } = checkRows(rows, PROSPECT_KINDS.flatMap((k) => recordsOf(wb, k)), by);
+    const today = todayIST();
+    const by1 = firstName(by);
+    const fresh = checks.flatMap((c) => (c.status === "new" ? [parsed[c.row]!] : []));
+    let added = 0;
+    for (const kind of new Set(fresh.map((p) => p.kind))) {
+      const list = fresh.filter((p) => p.kind === kind);
+      const ids = await insertProspectsDb(kind, list.map((p) => ({ id: REGISTER_ID[kind] ? normalizeRegId(p.regId) : null, row: (id, cols) => newRow(p, id, cols, by1, today), sources: [sourceEntry(p.source, p.sourceDetail, by1, today)] })));
+      added += ids.filter(Boolean).length;
+    }
+    let sourcesAdded = 0;
+    const dupes = checks.filter((c): c is Extract<ImportRowCheck, { status: "duplicate" }> => c.status === "duplicate");
+    if (duplicates === "add-source") {
+      // A row that repeats an earlier row of this file matches a record not saved under that id; leave it.
+      const real = new Set(PROSPECT_KINDS.flatMap((k) => recordsOf(wb, k)).map((r) => `${r.kind}:${r.id}`));
+      for (const c of dupes) {
+        if (!real.has(`${c.match.kind}:${c.match.id}`)) continue;
+        const p = parsed[c.row]!;
+        await addSourceDb(c.match.kind, c.match.id, sourceEntry(p.source, p.sourceDetail, by1, today), sourceNote(today, by1, p.source, p.sourceDetail, true));
+        sourcesAdded++;
+      }
+    }
+    const invalid = checks.filter((c) => c.status === "invalid").length;
+    const skipped = dupes.length - sourcesAdded;
+    if (added || sourcesAdded) invalidate();
+    const parts = [`${added} added`, sourcesAdded ? `${sourcesAdded} already there, source added` : "", skipped ? `${skipped} already there, skipped` : "", invalid ? `${invalid} not added (incomplete)` : ""].filter(Boolean);
+    return { ok: true, added, sourcesAdded, skipped, invalid, message: `${parts.join(" · ")}.` };
   } catch (err) {
     return { ok: false, message: errorMessage(err) };
   }

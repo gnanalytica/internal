@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { SOURCE_LABEL } from "@/lib/prospects/add";
 import { saveProspect } from "@/lib/prospects/actions";
 import type { ProspectRecord } from "@/lib/prospects/parse";
 import { displayDate } from "@/lib/prospects/parse";
@@ -259,6 +260,28 @@ export function DetailsTab({ ctx, r }: { ctx: Ctx; r: ProspectRecord }) {
         })}
       </div>
       <div className="flex min-w-0 flex-col gap-8">
+        {r.sources && r.sources.length > 0 && (
+          <Section title="Where we found them">
+            <ul className="flex flex-col divide-y divide-border/60 overflow-hidden rounded-lg border text-[13px]">
+              {r.sources.map((s, i) => (
+                <li key={i} className="flex flex-col gap-0.5 px-3 py-2">
+                  <span>
+                    <span className="font-medium">{SOURCE_LABEL[s.source as keyof typeof SOURCE_LABEL] ?? s.source}</span>
+                    {s.detail &&
+                      (/^https?:\/\//.test(s.detail) ? (
+                        <a href={s.detail} target="_blank" rel="noreferrer" className="ml-1.5 break-all text-primary hover:underline">
+                          {s.detail.replace(/^https?:\/\//, "")}
+                        </a>
+                      ) : (
+                        <span className="ml-1.5 text-muted-foreground">{s.detail}</span>
+                      ))}
+                  </span>
+                  {(s.addedBy || s.addedOn) && <span className="text-xs text-muted-foreground">{["Added", s.addedBy && `by ${s.addedBy}`, s.addedOn && `on ${displayDate(s.addedOn)}`].filter(Boolean).join(" ")}</span>}
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )}
         <Section title="Registration">
           <FactTable rows={registration(r, ctx.kind)} />
         </Section>

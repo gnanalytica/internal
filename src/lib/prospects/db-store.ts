@@ -7,11 +7,13 @@ import { db } from "@/db";
 import { crmActivities, crmContacts, projects, users, workspaceMembers } from "@/db/schema";
 import { activityEntryOf, applyPatch, contactOfRow, linkedInRow, nextSequenceId, recordOfRow, rowOfContact } from "./contact-row";
 import { prospectRef } from "./deal-plan";
+import { nextProspectId } from "./add";
 import type { NewLead } from "./linkedin";
 import { mirrorToSheet } from "./mirror";
 import type { ActivityEntry, ProspectRecord, ProspectsWorkbook } from "./parse";
 import type { CellPatch, ChangeContext, NewActivity } from "./plan";
 import { PROSPECT_KINDS, PROSPECTS_PRODUCT_KEY, type ProspectKind } from "./schema";
+import type { ProspectSource } from "@/db/schema";
 import { kindOfRecordType, memberIdForName } from "./to-contact";
 
 /**
@@ -78,7 +80,7 @@ export async function readWorkbookFromDb(): Promise<ProspectsWorkbook> {
   const workspaceId = await prospectsWorkspaceId();
   const [contacts, members] = await Promise.all([
     db
-      .select({ id: crmContacts.id, externalRef: crmContacts.externalRef, name: crmContacts.name, details: crmContacts.details })
+      .select({ id: crmContacts.id, externalRef: crmContacts.externalRef, name: crmContacts.name, details: crmContacts.details, sources: crmContacts.sources })
       .from(crmContacts)
       .where(and(eq(crmContacts.workspaceId, workspaceId), isNotNull(crmContacts.externalRef)))
       .orderBy(asc(crmContacts.createdAt), asc(crmContacts.externalRef)),
@@ -94,7 +96,7 @@ export async function readWorkbookFromDb(): Promise<ProspectsWorkbook> {
       rowless++;
       continue;
     }
-    byKind.get(held.kind)!.push(record);
+    byKind.get(held.kind)!.push(c.sources.length ? { ...record, sources: c.sources } : record);
     refOf.set(c.id, { externalRef: c.externalRef!, name: record.name });
   }
   const touches = await db
@@ -287,4 +289,89 @@ export async function appendLinkedInLeadDb(lead: NewLead, by: string, todayIso: 
     mirrorSoon([prospectRef("linkedin", id)]);
     return id;
   });
+}
+
+/** The tab's columns, as an existing record of the kind has them (a new row is laid out the same way). */
+async function columnsOf(workspaceId: string, kind: ProspectKind): Promise<string[]> {
+  const [one] = await db
+    .select({ details: crmContacts.details })
+    .from(crmContacts)
+    .where(and(eq(crmContacts.workspaceId, workspaceId), like(crmContacts.externalRef, `${kind}:%`)))
+    .limit(1);
+  const held = one && rowOfContact(one.details);
+  return held ? Object.keys(held.row) : [];
+}
+
+export type NewItem = {
+  /** The registration number, for kinds that have one; null to number it here. */
+  id: string | null;
+  row: (id: string, columns: string[]) => Record<string, unknown>;
+  sources: ProspectSource[];
+};
+
+/**
+ * Insert new prospects of one kind, numbering those without an ID after the
+ * highest the kind has (again from the top if someone took the same numbers
+ * in between). A registration number already in the database is skipped and
+ * reported, never overwritten. Returns, per item in order, the ID it got or
+ * null when it was already there.
+ */
+export async function insertProspectsDb(kind: ProspectKind, items: NewItem[]): Promise<(string | null)[]> {
+  if (!items.length) return [];
+  const workspaceId = await prospectsWorkspaceId();
+  const [members, columns] = await Promise.all([membersOf(workspaceId), columnsOf(workspaceId, kind)]);
+  const stamp = new Date().toISOString();
+  for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+    const numbered = items.filter((i) => !i.id).length;
+    const ids: string[] = [];
+    if (numbered) {
+      const refs = await db
+        .select({ ref: crmContacts.externalRef })
+        .from(crmContacts)
+        .where(and(eq(crmContacts.workspaceId, workspaceId), like(crmContacts.externalRef, `${kind}:%`)));
+      const taken = refs.map((r) => (r.ref ?? "").slice(kind.length + 1));
+      for (let n = 0; n < numbered; n++) ids.push(nextProspectId(kind, [...taken, ...ids]));
+    }
+    let k = 0;
+    const assigned = items.map((i) => i.id ?? ids[k++]);
+    const values = items.map((item, n) => {
+      const v = contactOfRow(kind, item.row(assigned[n], columns), members);
+      if (!v) throw new Error("A new prospect has no ID.");
+      return { ...v, workspaceId, entity: "India", sources: item.sources, details: { ...v.details, appEditedAt: stamp } };
+    });
+    try {
+      const got = new Set<string>();
+      for (let i = 0; i < values.length; i += 200) {
+        const done = await db.insert(crmContacts).values(values.slice(i, i + 200)).onConflictDoNothing({ target: [crmContacts.workspaceId, crmContacts.externalRef] }).returning({ ref: crmContacts.externalRef });
+        for (const d of done) got.add(d.ref!);
+      }
+      // A numbered ID that collided means someone else numbered at the same time: count again.
+      const lost = items.some((item, n) => !item.id && !got.has(prospectRef(kind, assigned[n])));
+      if (lost && attempt < ATTEMPTS - 1) {
+        await db.delete(crmContacts).where(and(eq(crmContacts.workspaceId, workspaceId), inArray(crmContacts.externalRef, [...got].filter((r) => items.some((item, n) => !item.id && prospectRef(kind, assigned[n]) === r)))));
+        continue;
+      }
+      const out = assigned.map((id) => (got.has(prospectRef(kind, id)) ? id : null));
+      mirrorSoon(out.flatMap((id) => (id ? [prospectRef(kind, id)] : [])));
+      return out;
+    } catch (err) {
+      if (attempt === ATTEMPTS - 1) throw err;
+    }
+  }
+  throw new Error("Couldn't number the new prospects.");
+}
+
+/** Add a source to a prospect we have: kept in its sources (once), and the dated note it leaves. */
+export async function addSourceDb(kind: ProspectKind, id: string, entry: ProspectSource, note: string): Promise<void> {
+  const workspaceId = await prospectsWorkspaceId();
+  const [r] = await writeRecordsDb(kind, [id], { prependNote: note });
+  if (!r.ok) throw new Error(r.message);
+  const [c] = await db
+    .select({ id: crmContacts.id, sources: crmContacts.sources })
+    .from(crmContacts)
+    .where(and(eq(crmContacts.workspaceId, workspaceId), eq(crmContacts.externalRef, prospectRef(kind, id))));
+  const key = (s: ProspectSource) => `${s.source}|${(s.detail ?? "").toLowerCase()}`;
+  if (c && !c.sources.some((s) => key(s) === key(entry))) {
+    await db.update(crmContacts).set({ sources: sql`${crmContacts.sources} || ${JSON.stringify([entry])}::jsonb` }).where(eq(crmContacts.id, c.id));
+  }
 }
